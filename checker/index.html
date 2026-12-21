@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>SlopKO 로컬 검사기 v0.1.0</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="studio.css">
+<style>.local-top{display:flex;justify-content:flex-end;padding-top:18px}.local-top #lang{gap:6px;color:var(--dim);min-height:36px}.local-top #lang:hover{color:white}</style>
+</head>
+<body>
+<a class="skip" href="#demo" data-en="Skip to the checker">검사기로 바로 가기</a>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="logo" viewBox="0 0 40 40"><path d="M2 15Q15 15 20 3Q25 15 38 15Q25 15 20 27Q15 15 2 15Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 9C15 10 14 19 20 21C26 19 25 10 36 9M3 22Q11 17 19 24T37 23M3 28Q11 23 19 30T37 29M7 33Q12 31 19 36Q23 39 31 36" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol><symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol><symbol id="doc" viewBox="0 0 24 24"><path d="M13.5 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9.5L13.5 3Zm0 0v6.5H20M8 13h8M8 17h5"/></symbol><symbol id="eye" viewBox="0 0 24 24"><path d="M2 12c3-5 6-7.5 10-7.5s7 2.5 10 7.5c-3 5-6 7.5-10 7.5S5 17 2 12Z"/><circle cx="12" cy="12" r="3.1"/></symbol><symbol id="hide" viewBox="0 0 24 24"><path d="m3 3 18 18M9.5 4.9Q17 3 22 12q-1.2 2-3 3.8M6 6.5A19 19 0 0 0 2 12q6.4 10.5 14.5 6.2M10 10a3 3 0 0 0 4 4"/></symbol><symbol id="check" viewBox="0 0 24 24"><path d="m4.5 12 5 5 10-11"/></symbol><symbol id="cut" viewBox="0 0 24 24"><path d="M3 12h18M18 7c0-2-2-4-6-4-3 0-5 1-5 3s2 3 4 3.4m3 5C16 15 18 16 18 18s-2 3-6 3c-3.5 0-6-1.5-6-4"/></symbol><symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></symbol><symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol><symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M7 8h10M7 12h10M7 16h6"/></symbol><symbol id="reset" viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></symbol><symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-9v.3"/></symbol><symbol id="upload" viewBox="0 0 24 24"><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4M12 16V3M7 8l5-5 5 5"/></symbol><symbol id="download" viewBox="0 0 24 24"><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4M12 3v12M7 10l5 5 5-5"/></symbol><symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol><symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol><symbol id="marklist" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.2M3 12h.2M3 18h.2" stroke-width="2"/></symbol><symbol id="pencil" viewBox="0 0 24 24"><path d="m3 21 1-5L17 3a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20ZM14 6l4 4"/></symbol>
+</defs></svg>
+<main id="top">
+  <div class="shell local-top"><button id="lang" aria-label="Switch to English" data-label="한국어로 변경"><svg class="ico"><use href="#globe"/></svg><span>EN</span></button></div>
+  <section class="shell section studio" id="demo" aria-labelledby="demoTitle">
+    <div class="section-head">
+      <div><div class="eyebrow">LOCAL CHECKER · v0.1.0</div><h1 id="demoTitle" style="font:700 clamp(26px,4vw,42px)/1.25 var(--font);margin:6px 0" data-en="SlopKO checker">SlopKO 검사기</h1></div>
+      <div class="switch modes" role="group" aria-label="원고 선택" data-label="Select a draft">
+        <button data-mode="sample" aria-pressed="true"><svg class="ico"><use href="#book"/></svg><span data-en="Sample">예시 원고</span></button>
+        <button data-mode="mine" aria-pressed="false"><svg class="ico"><use href="#doc"/></svg><span data-en="My draft">내 원고</span></button>
+      </div>
+    </div>
+    <div id="workspace"></div>
+    <div class="under-studio">
+      <span data-en="Regex-based style review. It does not determine who wrote a text or how good it is.">정규식 규칙으로 문체 표면만 표시합니다. AI가 쓴 글인지, 글이 좋은지는 판정하지 않습니다.</span>
+      <button data-dialog="rules"><svg class="ico"><use href="#info"/></svg><span data-en="Rules and limits">검사 규칙과 한계</span></button>
+    </div>
+    <div class="reader-only" id="say" role="status"></div>
+  </section>
+</main>
+<dialog id="modal" aria-labelledby="modalTitle"><div class="dialog-inner"><button id="closeModal" aria-label="닫기" data-label="Close"><svg class="ico"><use href="#close"/></svg></button><div id="modalContent"></div></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="engine.js"></script>
+<script src="studio.js"></script>
+<script src="local.js"></script>
+</body>
+</html>
