@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SlopKO decision log",
+  "description": "SlopKO 검사기의 ‘기록 저장’이 내보내는 판단 기록 (format SlopKO/4). 설명: docs/decision-log.md",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "exportedAt", "engine", "document", "revisions", "records"],
+  "properties": {
+    "format": { "const": "SlopKO/4" },
+    "exportedAt": { "$ref": "#/$defs/time" },
+    "engine": {
+      "description": "근거를 만든 규칙 엔진.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": { "name": { "const": "SlopKO" }, "version": { "type": "string", "minLength": 1 } }
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "offsets"],
+      "properties": {
+        "id": { "description": "이 탭에서 원고 하나에 붙는 번호. 판이 바뀌어도 그대로입니다.", "type": "string", "minLength": 1 },
+        "kind": { "description": "mine = 내 원고, 나머지는 시연용 예문의 이름.", "type": "string", "minLength": 1 },
+        "offsets": { "description": "target.start·end를 세는 방법.", "const": "UTF-16, NFC, zero-based, end exclusive" }
+      }
+    },
+    "revisions": {
+      "description": "검사한 판본, 오래된 순서. 마지막이 내보낼 때의 원고입니다.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/revision" }
+    },
+    "records": {
+      "description": "작가가 판단했거나 이유를 남긴 대목. 보기만 한 대목은 들어가지 않습니다.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/record" }
+    }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" },
+    "hash": { "description": "NFC로 정규화한 UTF-8 글의 SHA-256.", "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "revisionId": { "type": "string", "pattern": "^r[1-9]\\d*$" },
+    "action": { "enum": ["keep", "revise", "cut", "defer"] },
+    "verdict": { "description": "accepted = 지적 수용, rejected = 지적 기각, deferred = 미정.", "enum": ["accepted", "rejected", "deferred"] },
+    "count": { "type": "integer", "minimum": 0 },
+    "sentenceNumbers": { "description": "문장 번호, 1부터.", "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } },
+    "actionMatchesVerdict": {
+      "oneOf": [
+        { "type": "object", "properties": { "action": { "const": "keep" }, "verdict": { "const": "rejected" } } },
+        { "type": "object", "properties": { "action": { "enum": ["revise", "cut"] }, "verdict": { "const": "accepted" } } },
+        { "type": "object", "properties": { "action": { "const": "defer" }, "verdict": { "const": "deferred" } } }
+      ]
+    },
+    "revision": {
+      "description": "판본.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "hash", "language", "characters", "sentences", "flaggedSentences", "passages", "checkedAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/revisionId" },
+        "hash": { "$ref": "#/$defs/hash" },
+        "language": { "enum": ["ko", "en"] },
+        "characters": { "$ref": "#/$defs/count" },
+        "sentences": { "$ref": "#/$defs/count" },
+        "flaggedSentences": { "$ref": "#/$defs/count" },
+        "passages": { "$ref": "#/$defs/count" },
+        "checkedAt": { "$ref": "#/$defs/time" }
+      }
+    },
+    "record": {
+      "description": "표시된 대목 하나에 대한 판단.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "revision", "target", "basis", "scope", "tags", "note", "decision", "reversal", "compared", "history"],
+      "properties": {
+        "id": {
+          "description": "표시 종류 + 대목 해시 앞 16자리 + 같은 대목 중 몇 번째인지. 위치가 바뀌어도 그대로입니다.",
+          "type": "string",
+          "pattern": "^(XT|OE|[A-Z])-[0-9a-f]{16}-[1-9]\\d*$"
+        },
+        "revision": { "description": "target의 위치가 가리키는 판본. 이 대목이 마지막으로 표시된 판입니다.", "$ref": "#/$defs/revisionId" },
+        "target": {
+          "description": "대상 구절.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hash", "sentences", "start", "end", "text"],
+          "properties": {
+            "hash": { "$ref": "#/$defs/hash" },
+            "sentences": { "$ref": "#/$defs/sentenceNumbers" },
+            "start": { "$ref": "#/$defs/count" },
+            "end": { "$ref": "#/$defs/count" },
+            "text": { "type": "string", "minLength": 1 }
+          }
+        },
+        "basis": {
+          "description": "표시한 근거. 지금은 규칙뿐입니다.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "type", "reasons"],
+          "properties": {
+            "source": { "const": "rule" },
+            "type": { "description": "규칙 코드. XT·OE는 두 규칙이 묶인 대목.", "enum": ["P", "O", "E", "R", "D", "X", "T", "V", "G", "XT", "OE"] },
+            "reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["rule", "match"],
+                "properties": {
+                  "rule": { "enum": ["P", "O", "E", "R", "D", "X", "T", "V", "G"] },
+                  "match": { "description": "걸린 말. D 규칙은 none(없다)·neg(아니다)·conj(그리고/다만).", "type": "string", "minLength": 1 },
+                  "count": { "description": "D 규칙이 여덟 문장 안에서 센 횟수.", "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        },
+        "scope": {
+          "description": "판단의 적용 범위. 기록만 하며 다른 대목에 자동으로 적용하지 않습니다.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["level", "character"],
+          "properties": {
+            "level": { "description": "scene = 이 장면만(기본값), character = 인물 말버릇, work = 작품 전체.", "enum": ["scene", "character", "work"] },
+            "character": { "description": "level이 character일 때 작가가 적은 이름.", "type": ["string", "null"], "minLength": 1, "maxLength": 40 }
+          },
+          "if": { "properties": { "level": { "enum": ["scene", "work"] } } },
+          "then": { "properties": { "character": { "type": "null" } } }
+        },
+        "tags": {
+          "description": "이유 태그. 앞 다섯은 남기는 이유, 뒤 둘은 고치는 이유.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["intended-repetition", "pace", "character-voice", "pays-off-later", "just-good", "flag-reason-right", "other-reason"] }
+        },
+        "note": { "description": "작가의 메모.", "type": "string", "maxLength": 500 },
+        "decision": {
+          "description": "지금의 판단. 아직 없거나, 취소했거나, 고친 대목이 되돌아와 다시 정해야 하면 null.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["verdict", "action", "at"],
+              "properties": { "verdict": { "$ref": "#/$defs/verdict" }, "action": { "$ref": "#/$defs/action" }, "at": { "$ref": "#/$defs/time" } },
+              "allOf": [{ "$ref": "#/$defs/actionMatchesVerdict" }]
+            }
+          ]
+        },
+        "reversal": {
+          "description": "나중에 되돌렸는지. 항상 history에서 계산합니다.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reversed", "count", "last"],
+          "properties": {
+            "reversed": { "type": "boolean" },
+            "count": { "$ref": "#/$defs/count" },
+            "last": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind", "from", "to", "at", "revision"],
+                  "properties": {
+                    "kind": { "description": "verdict-changed = 수용↔기각, withdrawn = 판단 취소, text-returned = 고친 대목이 원래대로 돌아옴.", "enum": ["verdict-changed", "withdrawn", "text-returned"] },
+                    "from": { "enum": ["accepted", "rejected"] },
+                    "to": { "enum": ["accepted", "rejected", null] },
+                    "at": { "$ref": "#/$defs/time" },
+                    "revision": { "$ref": "#/$defs/revisionId" }
+                  }
+                }
+              ]
+            }
+          },
+          "if": { "properties": { "reversed": { "const": false } } },
+          "then": { "properties": { "count": { "const": 0 }, "last": { "type": "null" } } },
+          "else": { "properties": { "count": { "type": "integer", "minimum": 1 }, "last": { "type": "object" } } }
+        },
+        "compared": {
+          "description": "가린 판 비교로 마지막에 가려 본 문장. 열어 보지 않았으면 null.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["hidden", "at", "revision"],
+              "properties": { "hidden": { "$ref": "#/$defs/sentenceNumbers" }, "at": { "$ref": "#/$defs/time" }, "revision": { "$ref": "#/$defs/revisionId" } }
+            }
+          ]
+        },
+        "history": {
+          "description": "일어난 순서대로. ‘되돌리기’로 무른 판단은 남지 않습니다.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["event", "at", "revision"],
+            "properties": { "at": { "$ref": "#/$defs/time" }, "revision": { "$ref": "#/$defs/revisionId" } },
+            "oneOf": [
+              {
+                "required": ["action", "verdict"],
+                "properties": { "event": { "const": "decided" }, "action": { "$ref": "#/$defs/action" }, "verdict": { "$ref": "#/$defs/verdict" } },
+                "allOf": [{ "$ref": "#/$defs/actionMatchesVerdict" }]
+              },
+              { "properties": { "event": { "enum": ["withdrawn", "text-removed", "text-returned"] }, "action": false, "verdict": false } }
+            ],
+            "unevaluatedProperties": false
+          }
+        }
+      }
+    }
+  }
+}

@@ -4,10 +4,12 @@
   "private": true,
   "description": "Local regex-based style checker for fiction drafts. Not an AI detector.",
   "scripts": {
-    "test": "node --test tests/engine.test.cjs",
+    "test": "node --test tests/engine.test.cjs tests/records.test.cjs tests/compare.test.cjs",
+    "test:schema": "node --test tests/schema.test.cjs",
     "test:ui": "node tests/ui.e2e.cjs"
   },
   "devDependencies": {
+    "ajv": "^8.17.1",
     "playwright": "^1.50.0"
   },
   "license": "MIT",

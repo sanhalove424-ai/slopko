@@ -1,11 +1,13 @@
 'use strict';
 // Browser test for the local checker page (checker/index.html opened as a local file).
 // Flow: type a synthetic draft -> switch to a sample -> come back to my draft ->
-// clear the draft / clear the decisions -> export the decision log.
+// clear the draft / clear the decisions -> export the decision log -> masked comparison ->
+// reason tags, scope and reversals -> decisions carried into an edited draft.
 //
 // Needs Playwright:  npm install  &&  npx playwright install chromium
 // Or use an installed Chrome:  CHROME_PATH=/path/to/chrome node tests/ui.e2e.cjs
 const { chromium } = require('playwright');
+const Ajv2020 = require('ajv/dist/2020');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,6 +16,7 @@ const { pathToFileURL } = require('node:url');
 const root = path.join(__dirname, '..');
 const url = process.env.SLOPKO_URL || pathToFileURL(path.join(root, 'checker', 'index.html')).href;
 const draft = fs.readFileSync(path.join(root, 'examples', 'synthetic-ko.txt'), 'utf8');
+const validate = new Ajv2020({ allErrors: true, allowUnionTypes: true }).compile(JSON.parse(fs.readFileSync(path.join(root, 'schema', 'decision-log.schema.json'), 'utf8')));
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok: !!ok, detail });
@@ -117,10 +120,97 @@ const check = (name, ok, detail = '') => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'slopko-')), download.suggestedFilename());
     await download.saveAs(file);
     const json = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const textsFromDraft = json.entries.every((e) => draft.normalize('NFC').includes(e.text));
-    check('6b JSON 파일 저장', json.format === 'SlopKO/3' && json.version === '0.1.0' && json.entries.length === 2 && textsFromDraft && json.entries.some((e) => e.note),
-      download.suggestedFilename() + ' · 항목 ' + json.entries.length + ' · 선택한 원문 포함 ' + textsFromDraft);
+    const textsFromDraft = json.records.every((e) => draft.normalize('NFC').includes(e.target.text));
+    check('6b JSON 파일 저장', json.format === 'SlopKO/4' && json.engine.version === '0.1.0' && json.records.length === 2 && textsFromDraft && json.records.some((e) => e.note),
+      download.suggestedFilename() + ' · 항목 ' + json.records.length + ' · 선택한 원문 포함 ' + textsFromDraft);
     await page.click('#closeModal');
+
+    // 9. Masked comparison (passage 2 is a pair: sentences 4 and 5)
+    const full = draft.normalize('NFC').trim();
+    const second = '그것은 마을 전체를 지키겠다는 무언의 표현이었다.';
+    const first = '그는 단순히 배를 지키는 사람이 아니었다.';
+    const masked = async () => (await page.locator('#maskedPane').textContent()).replace(/⋯/g, '');
+    const original = async () => (await page.locator('.pane').first().textContent()).replace(/⋯/g, '');
+    await page.click('.review-header [data-pick="1"]');
+    await page.click('[data-do="compare"]');
+    check('9a 둘째 문장을 가린 판이 먼저 열림', (await original()) === full && (await masked()) === full.replace(' ' + second, ''));
+    const [left, right] = await page.locator('.pane').evaluateAll((n) => n.map((x) => x.getBoundingClientRect().toJSON()));
+    check('9b 원래 판과 가린 판이 나란히 놓임', Math.abs(left.top - right.top) < 1 && left.right < right.left);
+    await page.click('.compare-picks >> text=첫째 문장');
+    check('9c 첫째 문장으로 바꿔 가리기', (await masked()) === full.replace(first + ' ', ''));
+    await page.click('.compare-picks >> text=대목 전체');
+    check('9d 대목 전체 가리기', !(await masked()).includes(first) && !(await masked()).includes(second));
+    await page.click('.pane .pick >> text=소년의 눈길이');
+    check('9e 원래 판에서 누른 문장 가리기', !(await masked()).includes('소년의 눈길이') && (await masked()).includes(second));
+    await page.click('#maskedPane');
+    await page.keyboard.press('Escape');
+    check('9f 본문을 누른 뒤에도 Esc로 닫으면 원고 그대로', (await page.locator('#manuscript').textContent()) === draft.normalize('NFC').trimEnd() && (await page.locator('.mask-compare').count()) === 0);
+
+    // 10. Reason tags, scope, a decision made from the comparison, and a reversal
+    const nasty = '"><img src=x onerror=alert(1)>';
+    const tags = async (...names) => { for (const n of names) await page.click('[data-tag="' + n + '"]'); };
+    if (!(await page.locator('#scope').isVisible())) await page.click('details.memo summary');
+    await tags('intended-repetition', 'character-voice');
+    await page.selectOption('#scope', 'character');
+    await page.fill('#scopeWho', nasty);
+    await page.click('[data-do="compare"]');
+    await page.click('.compare-verdict [data-choose="cut"]');
+    check('10a 비교 화면에서 정하면 다음 표시로 이동', (await page.locator('.mask-compare').count()) === 0 && (await page.locator('.review-header').count()) === 1);
+    await page.click('.review-header [data-pick="1"]');
+    check('10b 태그와 범위가 남아 있음', (await page.locator('.tag[aria-pressed="true"]').count()) === 2 && (await page.inputValue('#scopeWho')) === nasty);
+    await page.click('[data-choose="keep"]');
+    await page.click('.desk-bottom [data-do="history"]');
+    const logEntry = page.locator('#modal [data-entry="1"]');
+    check('10c 판단 기록에 수용/기각과 되돌림 표시', /유지 · 지적 기각/.test(await logEntry.textContent()) && /되돌림/.test(await logEntry.textContent()), await logEntry.locator('b').textContent());
+    check('10d 입력한 이름이 HTML로 실행되지 않음', (await page.locator('#modal img').count()) === 0);
+    const exported = async () => {
+      await page.waitForSelector('#modal[open] #json');
+      const data = JSON.parse(await page.inputValue('#json'));
+      await page.click('#closeModal');
+      return data;
+    };
+    await page.click('#modal [data-do="export"]');
+    const log = await exported();
+    const pair = log.records.find((x) => x.basis.type === 'XT');
+    check('10e 내보낸 기록이 스키마에 맞음', validate(log), JSON.stringify(validate.errors || '').slice(0, 300));
+    check('10f 태그·범위·가려 본 문장·되돌림이 기록됨',
+      pair.tags.join() === 'intended-repetition,character-voice' && pair.scope.character === nasty && pair.compared.hidden.join() === '5' && pair.compared.revision === 'r1' &&
+      pair.decision.verdict === 'rejected' && pair.reversal.reversed && pair.reversal.last.kind === 'verdict-changed', JSON.stringify(pair.reversal));
+
+    // 11. Decisions follow the draft into its next version
+    const before = log.records.filter((x) => x.decision).length;
+    await page.click('[data-do="edit"]');
+    await page.fill('#draft', '소년이 돌아왔다.\n\n' + draft.replace(second, ''));
+    await page.click('[data-do="check"]');
+    await page.waitForSelector('.review-header');
+    await page.click('.desk-bottom [data-do="export"]');
+    const next = await exported();
+    const old = next.records.find((x) => x.id === pair.id);
+    check('11a 고친 원고에서 남은 대목의 판단 유지', next.revisions.length === 2 && next.document.id === log.document.id && next.records.filter((x) => x.decision && x.revision === 'r2').length === before - 1, next.records.map((x) => x.basis.type + ':' + x.revision).join(' '));
+    check('11b 사라진 대목은 앞 판의 기록으로 남음', old.revision === 'r1' && old.history.at(-1).event === 'text-removed' && validate(next), JSON.stringify(validate.errors || '').slice(0, 300));
+    const calm = '새벽 안개가 나루터를 덮었다. 뱃사공은 노를 내려놓고 물가를 바라보았다. 강물이 뱃전을 두드렸다.';
+    await page.click('[data-do="edit"]');
+    await page.fill('#draft', calm);
+    await page.click('[data-do="check"]');
+    await page.waitForSelector('.zero');
+    await page.click('.desk-bottom [data-do="history"]');
+    check('11c 표시가 모두 없어져도 앞 판의 기록을 볼 수 있음', (await page.locator('#modal .log-entry.past').count()) >= 2, String(await page.locator('#modal .log-entry.past').count()));
+    await page.click('#closeModal');
+    await page.click('[data-do="edit"]');
+    await page.fill('#draft', fs.readFileSync(path.join(root, 'examples', 'clean-ko.txt'), 'utf8'));
+    await page.click('[data-do="check"]');
+    await page.waitForSelector('.zero');
+    check('11d 다른 원고에는 앞 원고의 기록이 섞이지 않음', (await page.locator('.desk-bottom [data-do="export"]').count()) === 0);
+
+    // 12. A draft without flags, and a narrow screen
+    await page.click('[data-do="compare"]');
+    await page.click('.pane .pick >> nth=1');
+    check('12a 표시가 없는 원고도 문장을 골라 비교', (await page.locator('.compare-verdict').count()) === 0 && !(await masked()).includes('젖은 손으로') && (await masked()).includes('뱃사공이'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const [top, below] = await page.locator('.pane').evaluateAll((n) => n.map((x) => x.getBoundingClientRect().toJSON()));
+    check('12b 좁은 화면에서는 위아래로 쌓이고 넘치지 않음', top.bottom < below.top && (await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.click('[data-do="closeCompare"]');
 
     // 7. Language switch and rules dialog still work
     await page.click('#lang');

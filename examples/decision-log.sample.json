@@ -1,0 +1,206 @@
+{
+  "format": "SlopKO/4",
+  "exportedAt": "2026-01-05T03:30:00.000Z",
+  "engine": {
+    "name": "SlopKO",
+    "version": "0.1.0"
+  },
+  "document": {
+    "id": "sample-1",
+    "kind": "mine",
+    "offsets": "UTF-16, NFC, zero-based, end exclusive"
+  },
+  "revisions": [
+    {
+      "id": "r1",
+      "hash": "sha256:01d6d1458eb0ae1b3780788243d94a81854e2567270959c03fc4ebd69cbe72ff",
+      "language": "ko",
+      "characters": 211,
+      "sentences": 10,
+      "flaggedSentences": 7,
+      "passages": 5,
+      "checkedAt": "2026-01-05T03:00:00.000Z"
+    }
+  ],
+  "records": [
+    {
+      "id": "XT-7c99aa5fb5259622-1",
+      "revision": "r1",
+      "target": {
+        "hash": "sha256:7c99aa5fb52596225d24bc2371a91a8294c693e7d30a6b1cf1c6e9b518c72d79",
+        "sentences": [
+          4,
+          5
+        ],
+        "start": 73,
+        "end": 124,
+        "text": "그는 단순히 배를 지키는 사람이 아니었다. 그것은 마을 전체를 지키겠다는 무언의 표현이었다."
+      },
+      "basis": {
+        "source": "rule",
+        "type": "XT",
+        "reasons": [
+          {
+            "rule": "X",
+            "match": "단순히 배를 지키는 사람이 아니었다"
+          },
+          {
+            "rule": "T",
+            "match": "무언의 표현이었"
+          }
+        ]
+      },
+      "scope": {
+        "level": "scene",
+        "character": null
+      },
+      "tags": [
+        "flag-reason-right"
+      ],
+      "note": "",
+      "decision": {
+        "verdict": "accepted",
+        "action": "cut",
+        "at": "2026-01-05T03:03:00.000Z"
+      },
+      "reversal": {
+        "reversed": false,
+        "count": 0,
+        "last": null
+      },
+      "compared": {
+        "hidden": [
+          5
+        ],
+        "at": "2026-01-05T03:02:00.000Z",
+        "revision": "r1"
+      },
+      "history": [
+        {
+          "event": "decided",
+          "action": "cut",
+          "verdict": "accepted",
+          "at": "2026-01-05T03:03:00.000Z",
+          "revision": "r1"
+        }
+      ]
+    },
+    {
+      "id": "V-846578d93721011e-1",
+      "revision": "r1",
+      "target": {
+        "hash": "sha256:846578d93721011ef083e94214d2e3e79bab55f8c8929dd6d7e586865b1bfe56",
+        "sentences": [
+          6
+        ],
+        "start": 126,
+        "end": 144,
+        "text": "바람도, 물새 울음소리도 없었다."
+      },
+      "basis": {
+        "source": "rule",
+        "type": "V",
+        "reasons": [
+          {
+            "rule": "V",
+            "match": "바람도, 물새 울음소리도 없었다"
+          }
+        ]
+      },
+      "scope": {
+        "level": "scene",
+        "character": null
+      },
+      "tags": [
+        "pace"
+      ],
+      "note": "합성 메모: 고요를 한 번 더 들려주는 문장이라 남긴다.",
+      "decision": {
+        "verdict": "rejected",
+        "action": "keep",
+        "at": "2026-01-05T03:20:00.000Z"
+      },
+      "reversal": {
+        "reversed": true,
+        "count": 1,
+        "last": {
+          "kind": "verdict-changed",
+          "from": "accepted",
+          "to": "rejected",
+          "at": "2026-01-05T03:20:00.000Z",
+          "revision": "r1"
+        }
+      },
+      "compared": null,
+      "history": [
+        {
+          "event": "decided",
+          "action": "revise",
+          "verdict": "accepted",
+          "at": "2026-01-05T03:04:00.000Z",
+          "revision": "r1"
+        },
+        {
+          "event": "decided",
+          "action": "keep",
+          "verdict": "rejected",
+          "at": "2026-01-05T03:20:00.000Z",
+          "revision": "r1"
+        }
+      ]
+    },
+    {
+      "id": "O-cdf96efbedee7b70-1",
+      "revision": "r1",
+      "target": {
+        "hash": "sha256:cdf96efbedee7b7067a48fde908b696999b61e45485c5bfcda7c169e0e00f82d",
+        "sentences": [
+          8,
+          9
+        ],
+        "start": 174,
+        "end": 196,
+        "text": "그는 밧줄을 풀었다. 그는 배를 밀었다."
+      },
+      "basis": {
+        "source": "rule",
+        "type": "O",
+        "reasons": [
+          {
+            "rule": "O",
+            "match": "그는"
+          }
+        ]
+      },
+      "scope": {
+        "level": "character",
+        "character": "뱃사공"
+      },
+      "tags": [
+        "intended-repetition",
+        "character-voice"
+      ],
+      "note": "",
+      "decision": {
+        "verdict": "rejected",
+        "action": "keep",
+        "at": "2026-01-05T03:06:00.000Z"
+      },
+      "reversal": {
+        "reversed": false,
+        "count": 0,
+        "last": null
+      },
+      "compared": null,
+      "history": [
+        {
+          "event": "decided",
+          "action": "keep",
+          "verdict": "rejected",
+          "at": "2026-01-05T03:06:00.000Z",
+          "revision": "r1"
+        }
+      ]
+    }
+  ]
+}

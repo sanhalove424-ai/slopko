@@ -1,8 +1,9 @@
 'use strict';
 window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copyText, go}){
-  const engine = window.SlopKO;
+  const engine = window.SlopKO, R = window.SlopKORecords, C = window.SlopKOCompare;
   const host = $('#workspace');
   const LIMIT = 50000;
+  const SPAN = 6; // sentences of context on each side when a comparison opens
   const txt = {
     tide: {
       ko: '잿빛 들판 끝에서 병사가 걸음을 멈췄다. 비린 쇠 냄새가 코끝을 스쳤다. 이는 마치 다가올 위기를 암시하는 듯한 느낌을 주었다.\n\n검은 물이 차올랐다. 검은 물이 발목을 삼켰고, 검은 물이 무릎을 삼켰다.\n\n병사는 머리 위의 그물이 내려오고 있다는 사실을 깨달았다. 그것이 자신을 노린다는 사실도 깨달았다. 그는 천천히 창대를 움켜쥐었다.',
@@ -23,6 +24,12 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
   const actions=['keep','revise','cut','defer'];
   const actIcon={keep:'check',revise:'pencil',cut:'cut',defer:'clock'};
   function actionName(a){return ({keep:t('유지','Keep'),revise:t('다듬기','Revise'),cut:t('덜어내기','Cut'),defer:t('보류','Defer')})[a]}
+  function verdictName(v){return ({rejected:t('지적 기각','Flag rejected'),accepted:t('지적 수용','Flag accepted'),deferred:t('미정','Undecided')})[v]}
+  function tagName(k){return ({
+    'intended-repetition':t('의도한 반복','Intended repetition'),pace:t('속도','Pace'),'character-voice':t('인물 목소리','Character voice'),'pays-off-later':t('나중에 회수','Pays off later'),'just-good':t('그냥 좋음','Just good'),
+    'flag-reason-right':t('표시한 이유가 맞음','The flag’s reason is right'),'other-reason':t('다른 이유로 고침','Fixing it for another reason')
+  })[k]}
+  function scopeName(k){return ({scene:t('이 장면만','This scene only'),character:t('인물 말버릇','A character’s habit'),work:t('작품 전체','The whole work')})[k]}
   const stat = {
     mode:'sample',sample:'tide',sourceLang:'ko',
     cache:new Map(), mine:null, input:'', check:'auto', edit:true, undo:null
@@ -31,15 +38,25 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
   const detect = (s)=>engine.detectLang(s)||'ko';
   const doclang = (s,mode)=>mode==='auto'?detect(s):mode;
   const langName=lang=>lang==='ko'?t('한국어','Korean'):t('영어','English');
-  function checkState(raw,mode,kind){
+  function checkState(raw,mode,kind,before){
     const s=raw.normalize('NFC'),lang=doclang(s,mode),A=engine.analyze(s,lang);
     const groups=engine.buildGroups(A);
     const order=groups.map(g=>g.i);
     const byLine=Object.create(null);
     groups.forEach(g=>g.rows.forEach(row=>{byLine[row.i]=g.i}));
-    return {raw,s,A,lang,mode,kind,groups,order,byLine,dec:new Map(),memo:new Map(),cursor:order[0]??-1,
-      conceal:false,done:false,scroll:0,history:[],id:Date.now().toString(36)+'-'+(++readId)};
+    const now=new Date().toISOString(),same=before&&R.sameDraft(before.A.sentences,A.sentences);
+    const rev=R.revision(same?before.revisions.length+1:1,s,A,groups.length,now);
+    let records=R.open(s,groups,rev.id),past=[];
+    if(same)({records,past}=R.carry(before.records,before.past,records,s,now,rev.id));
+    const firstOpen=order.find(i=>!records[i].decision);
+    return {raw,s,A,lang,mode,kind,groups,order,byLine,records,past,rev:rev.id,revisions:same?[...before.revisions,rev]:[rev],
+      cursor:firstOpen??order[0]??-1,conceal:false,compare:null,done:false,scroll:0,history:[],
+      id:same?before.id:Date.now().toString(36)+'-'+(++readId)};
   }
+  // Counts shown on screen: decisions on this revision, notes (memo, tags or scope), older records.
+  const decided=d=>d.records.filter(r=>r.decision).length;
+  const noted=d=>d.records.filter(R.annotated).length;
+  const hasLog=d=>d.past.length>0||d.records.some(R.touched);
   function current(){
     if(stat.mode==='mine')return stat.mine;
     const name=stat.sample,lang=name==='e0'?'ko':stat.sourceLang;
@@ -126,7 +143,9 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     if(!stat.input.trim()||stat.input.length>LIMIT)return;
     if(!stat.mine||stat.mine.raw!==stat.input||stat.mine.mode!==stat.check){
       if(stat.mine)stat.undo={input:stat.mine.raw,check:stat.mine.mode,mine:stat.mine,edit:false};
-      stat.mine=checkState(stat.input,stat.check,'mine');
+      stat.mine=checkState(stat.input,stat.check,'mine',stat.mine);
+      const kept=stat.mine.records.filter(R.touched).length+stat.mine.past.length;
+      if(kept)toast(t('앞 판의 기록 '+kept+'건을 이어 왔습니다.',kept+' record'+(kept===1?'':'s')+' carried over from the previous version.'));
     }
     stat.edit=false;render();go('#demo');
     announce(t('검사 완료. 검토할 곳 '+stat.mine.groups.length+'개.','Check complete. '+stat.mine.groups.length+' passages.'));
@@ -162,18 +181,11 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     let pieces=[],last=-1,selId=new Set();
     for(const row of rows){
       if(hide&&row.i>=hide.from&&row.i<=hide.to)continue;
-      if(last>=0){
-        const end=rows[last].end;
-        if(row.i===last+1)pieces.push(esc(d.s.slice(end,row.start)));
-        else{
-          const before=d.s.slice(end,rows[last+1].start),after=d.s.slice(rows[row.i-1].end,row.start);
-          pieces.push(esc(before.length>=after.length?before:after))
-        }
-      }
+      if(last>=0)pieces.push(esc(C.gap(d.s,rows,last,row.i)));
       last=row.i;
       const id=d.byLine[row.i];
       if(id==null){pieces.push(esc(row.text));continue}
-      const grp=d.groups[id],active=!d.done&&id===d.cursor,action=d.dec.get(grp.key)?.action;
+      const grp=d.groups[id],active=!d.done&&id===d.cursor,action=d.records[id].decision;
       let flags=' class="frag'+(active?' is-current':'')+(action?' judged':'')+'"';
       pieces.push('<span role="button" tabindex="'+(selId.has(id)?'-1':'0')+'" aria-pressed="'+active+'"'+flags+' data-pick="'+id+'">'+painted(row,d,grp)+'</span>');
       selId.add(id);
@@ -182,46 +194,89 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     return pieces.join('')
   }
   function passageTools(d){
-    if(!d.groups.length)return '';
+    const compare=d.A.sentences.length>1?button('compare',t('가린 판 비교','Compare'),'columns','mask-link'):'';
+    if(!d.groups.length)return '<div class="paper-tools"><span>'+t('문장 하나를 가린 판과 원래 판을 나란히 읽어 볼 수 있습니다.','Read the text side by side with one sentence hidden.')+'</span>'+compare+'</div>';
     const g=d.groups[d.cursor];
     if(d.done)return '<div class="paper-tools">'+icon('check')+t('검토 완료 · 원문 그대로','Review complete · original intact')+'</div>';
     const n=g.rows.length,mask=d.conceal;
-    return '<div class="paper-tools"><span>'+ (mask?t('선택한 '+n+'문장을 잠시 가렸습니다.',n+' sentence'+(n>1?'s':'')+' hidden temporarily.'):t('밑줄 친 문장을 선택해 보세요.','Select an underlined sentence.'))+'</span><button class="mask-link" aria-pressed="'+mask+'" data-do="hide">'+icon(mask?'eye':'hide')+(mask?t('원문 다시 보기','Restore passage'):t((n===1?'한 문장':n===2?'두 문장':n+'문장')+' 가려 읽기','Hide '+n+' sentence'+(n>1?'s':'')))+'</button></div>'
+    return '<div class="paper-tools"><span>'+ (mask?t('선택한 '+n+'문장을 잠시 가렸습니다.',n+' sentence'+(n>1?'s':'')+' hidden temporarily.'):t('밑줄 친 문장을 선택해 보세요.','Select an underlined sentence.'))+'</span><div class="mask-actions"><button class="mask-link" aria-pressed="'+mask+'" data-do="hide">'+icon(mask?'eye':'hide')+(mask?t('원문 다시 보기','Restore passage'):t((n===1?'한 문장':n===2?'두 문장':n+'문장')+' 가려 읽기','Hide '+n+' sentence'+(n>1?'s':'')))+'</button>'+compare+'</div></div>'
+  }
+  const sentenceNo=(from,to)=>from===to?t((from+1)+'번째 문장','Sentence '+(from+1)):t((from+1)+'~'+(to+1)+'번째 문장','Sentences '+(from+1)+'–'+(to+1));
+  function openCompare(d){
+    // Start from the last sentence of the passage: in a pair, that is usually the one that explains.
+    const g=d.groups[d.cursor],at=g?g.to:0;
+    d.conceal=false;
+    d.compare={from:g?g.from:0,to:at,hide:{from:at,to:at},span:SPAN};
+    noteCompare(d);
+  }
+  function noteCompare(d){
+    const rec=d.records[d.cursor],h=d.compare.hide,hidden=[];
+    for(let i=h.from;i<=h.to;i++)hidden.push(i+1);
+    if(rec)rec.compared={hidden,at:new Date().toISOString(),revision:d.rev};
+  }
+  function compareView(d){
+    const {from,to,hide,span}=d.compare,rows=d.A.sentences,range=C.around(rows.length,from,to,span),g=d.groups[d.cursor];
+    const cut=[range.from>0?'<span class="cut" aria-hidden="true">⋯</span>':'',range.to<rows.length-1?'<span class="cut" aria-hidden="true">⋯</span>':''];
+    const isHidden=i=>i>=hide.from&&i<=hide.to;
+    const full=C.pieces(d.s,rows,range).map(p=>esc(p.gap)+'<span role="button" tabindex="0" class="pick'+(isHidden(p.row.i)?' is-hidden':'')+'" aria-pressed="'+isHidden(p.row.i)+'" data-hide="'+p.row.i+'-'+p.row.i+'">'+esc(p.row.text)+'</span>').join('');
+    const masked=C.pieces(d.s,rows,range,hide).map(p=>esc(p.gap)+esc(p.row.text)).join('');
+    const ordinals=[t('첫째 문장','First sentence'),t('둘째 문장','Second sentence'),t('셋째 문장','Third sentence'),t('넷째 문장','Fourth sentence')];
+    const choice=(a,b,label)=>'<button type="button" class="dot-pick wide" data-hide="'+a+'-'+b+'" aria-pressed="'+(hide.from===a&&hide.to===b)+'">'+esc(label)+'</button>';
+    let picks='';
+    if(g&&g.to>g.from){
+      if(g.rows.length<=ordinals.length)picks+=g.rows.map((r,i)=>choice(r.i,r.i,ordinals[i])).join('');
+      picks+=choice(g.from,g.to,t('대목 전체','Whole passage'));
+      picks='<div class="compare-picks" role="group" aria-label="'+t('가릴 문장','Sentence to hide')+'">'+picks+'</div>';
+    }
+    const more=range.from>0||range.to<rows.length-1?button('widen',t('앞뒤 더 보기','Show more context'),null,'plain'):'';
+    return '<div class="mask-compare"><div class="compare-head"><h3 id="compareTitle" tabindex="-1">'+t('가린 판 비교','Masked comparison')+'</h3>'+picks+button('closeCompare',t('비교 닫기','Close comparison'),'close','plain')+'</div>'+
+      '<div class="compare-panes"><section aria-labelledby="paneFull"><h4 id="paneFull">'+t('원래 판','Original')+'</h4><div class="pane" lang="'+d.lang+'">'+cut[0]+full+cut[1]+'</div></section>'+
+      '<section aria-labelledby="paneMasked"><h4 id="paneMasked">'+t('가린 판','Masked')+' <small>'+t(sentenceNo(hide.from,hide.to)+'을 가림',sentenceNo(hide.from,hide.to)+' hidden')+'</small></h4><div class="pane" id="maskedPane" lang="'+d.lang+'">'+(masked?cut[0]+masked+cut[1]:'<span class="blank">'+t('이 문장을 가리면 남는 문장이 없습니다.','Hiding this leaves no other sentences.')+'</span>')+'</div></section></div>'+
+      '<div class="compare-foot"><span>'+t('원래 판에서 다른 문장을 누르면 그 문장을 가립니다. 원고는 바뀌지 않습니다.','Select any sentence in the original to hide that one instead. Your text is not changed.')+'</span>'+more+'</div>'+
+      (g?'<div class="compare-verdict"><span>'+esc(ruleNames()[g.type])+' · '+t('읽어 보고 정하기','Decide after reading')+'</span>'+choices(d.records[d.cursor])+'</div>':'')+'</div>'
+  }
+  function choices(rec){
+    return '<div class="choices" role="group" aria-label="'+t('작가의 판단','Your decision')+'">'+actions.map(a=>'<button class="choice" data-choose="'+a+'" aria-pressed="'+(a===rec.decision?.action)+'">'+icon(actIcon[a])+actionName(a)+'</button>').join('')+'</div>';
   }
   function noHits(d){
     return '<div class="zero">'+icon('scan')+'<h3>'+t('표시한 문장이 없습니다','No matches')+'</h3><p>'+t('현재 규칙에 걸린 표현이 없습니다. 인물의 동기나 장면의 개연성까지 확인하는 기능은 아직 없습니다.','No current rule matched. This tool cannot assess character motivation or scene logic.')+'</p>'+button(d.kind==='mine'?'edit':'mine',t('다른 원고 검사','Check another draft'),'doc','btn compact')+'</div>'
   }
   function summary(d){
-    const badges=actions.map(a=>[a,[...d.dec.values()].filter(rec=>rec.action===a).length]).filter(c=>c[1]).map(([a,n])=>'<span>'+esc(actionName(a))+' <b>'+n+'</b></span>').join('');
+    const badges=actions.map(a=>[a,d.records.filter(rec=>rec.decision?.action===a).length]).filter(c=>c[1]).map(([a,n])=>'<span>'+esc(actionName(a))+' <b>'+n+'</b></span>').join('');
     return '<div class="summary"><div class="summary-head">'+icon('check')+t('검토 완료','Review complete')+'</div><h3>'+t('원문은 그대로입니다.','Your text is untouched.')+'</h3><div class="badges">'+badges+'</div><p>'+t('아래에서 판단 기록을 저장하거나, 문장을 다시 선택해 결정을 바꿀 수 있습니다.','Save your review below or select any line to change your call.')+'</p><div class="summary-actions">'+button('history',t('판단 다시 보기','Review decisions'),'marklist','btn compact')+button(d.kind==='mine'?'edit':'mine',d.kind==='mine'?t('원고 편집','Edit draft'):t('내 원고 검사','Check my draft'),'doc','btn main compact')+'</div></div>'
   }
   function reviewer(d){
     if(!d.groups.length)return noHits(d);
     if(d.done)return summary(d);
     const g=d.groups[d.cursor],pos=d.order.indexOf(d.cursor);
-    const rec=d.dec.get(g.key),memo=d.memo.get(g.key)||'',n=d.groups.length;
+    const rec=d.records[d.cursor],n=d.groups.length;
     const labels=ruleNames();
     const why=[...new Set(g.reasons.map(r=>phrase(r)))];
-    const line=g.from===g.to?t((g.from+1)+'번째 문장', 'Sentence '+(g.from+1)):t((g.from+1)+'~'+(g.to+1)+'번째 문장','Sentences '+(g.from+1)+'–'+(g.to+1));
+    const line=sentenceNo(g.from,g.to);
     const crop=why.slice(0,4).map(x=>'<span>'+esc(x)+'</span>').join('');
     const full=why.length>4?'<details class="more-token"><summary>'+t('근거 '+(why.length-4)+'개 더 보기','Show '+(why.length-4)+' more')+'</summary>'+why.slice(4).map(x=>'<span>'+esc(x)+'</span>').join('')+'</details>':'';
-    const picks=d.order.length<6&&n>1?'<div class="direct-choice">'+d.order.map((id,i)=>'<button class="dot-pick" data-pick="'+id+'" aria-label="'+esc(labels[d.groups[id].type])+'" title="'+esc(labels[d.groups[id].type])+'" aria-pressed="'+(d.cursor===id)+'">'+(d.dec.has(d.groups[id].key)?icon('check'):i+1)+'</button>').join('')+'</div>':n>1?button('history',t('목록','List'),'marklist','plain'):'';
+    const picks=d.order.length<6&&n>1?'<div class="direct-choice">'+d.order.map((id,i)=>'<button class="dot-pick" data-pick="'+id+'" aria-label="'+esc(labels[d.groups[id].type])+'" title="'+esc(labels[d.groups[id].type])+'" aria-pressed="'+(d.cursor===id)+'">'+(d.records[id].decision?icon('check'):i+1)+'</button>').join('')+'</div>':n>1?button('history',t('목록','List'),'marklist','plain'):'';
     const keyGroup=g.type==='XT'||g.type==='X'||g.type==='T'||g.type==='V'||g.type==='G';
     return '<div class="review-header"><div>'+icon('scan')+t('검토할 곳','Review')+' <b>'+(pos+1)+' / '+n+'</b></div>'+picks+'</div>'+
       '<div class="review-content"><div class="line-no">'+line+'</div><h3>'+esc(labels[g.type])+'</h3><div class="reasons'+(keyGroup?' gold':'')+'" lang="'+d.lang+'">'+crop+full+'</div><p class="prompt">'+esc(prompts(g,d))+'</p></div>'+
-      '<div class="verdict"><details class="memo"'+(memo?' open':'')+'><summary>'+icon('pencil')+t('판단 이유 메모','Note your reason')+'</summary><textarea id="memo" maxlength="500" rows="2" spellcheck="false" aria-label="'+t('판단 이유','Decision note')+'" placeholder="'+t('예를 들어, 이 반복이 있어야 마지막 대사가 산다.','What would the scene lose?')+'">'+esc(memo)+'</textarea></details>'+
-      '<div class="choices" role="group" aria-label="'+t('작가의 판단','Your decision')+'">'+actions.map(a=>'<button class="choice" data-choose="'+a+'" aria-pressed="'+(a===rec?.action)+'">'+icon(actIcon[a])+actionName(a)+'</button>').join('')+'</div>'+
-      (rec?'<div class="choice-foot">'+button('unjudge',t('선택 취소','Clear decision'),null,'plain')+button('next',d.dec.size===n?t('결과 보기','Summary'):t('다음 표시','Next flag'),null,'plain')+'</div>':'')+'</div>'
+      '<div class="verdict"><details class="memo"'+(R.annotated(rec)?' open':'')+'><summary>'+icon('pencil')+t('판단 이유와 적용 범위','Reason and scope')+'</summary>'+reasonFields(rec)+'<textarea id="memo" maxlength="500" rows="2" spellcheck="false" aria-label="'+t('판단 이유','Decision note')+'" placeholder="'+t('예를 들어, 이 반복이 있어야 마지막 대사가 산다.','What would the scene lose?')+'">'+esc(rec.note)+'</textarea></details>'+choices(rec)+
+      (rec.decision?'<div class="choice-foot">'+button('unjudge',t('선택 취소','Clear decision'),null,'plain')+button('next',decided(d)===n?t('결과 보기','Summary'):t('다음 표시','Next flag'),null,'plain')+'</div>':'')+'</div>'
+  }
+  function reasonFields(rec){
+    const row=(verdict,label)=>'<div class="tag-row" role="group" aria-label="'+esc(label)+'"><span>'+esc(label)+'</span><div>'+R.TAGS[verdict].map(k=>'<button type="button" class="tag" data-tag="'+k+'" aria-pressed="'+rec.tags.includes(k)+'">'+esc(tagName(k))+'</button>').join('')+'</div></div>';
+    return row('rejected',t('남긴다면','If you keep it'))+row('accepted',t('고친다면','If you change it'))+
+      '<div class="scope-row"><label><span>'+t('적용 범위','Applies to')+'</span><select id="scope">'+options(R.SCOPES,rec.scope.level,scopeName)+'</select></label>'+
+      '<input id="scopeWho" maxlength="40" autocomplete="off" aria-label="'+t('인물 이름','Character name')+'" placeholder="'+t('인물 이름','Character name')+'" value="'+esc(rec.scope.character||'')+'"'+(rec.scope.level==='character'?'':' hidden')+'></div>';
   }
   function bottom(d){
-    const n=d.dec.size;
+    const n=decided(d);
     const label=t(d.A.stats.sentences+'문장 중 '+d.A.candidates.length+'문장 표시',d.A.candidates.length+' of '+d.A.stats.sentences+' sentences flagged');
     return '<div class="desk-bottom"><div class="bottom-label"><span>'+label+'</span>'+(d.groups.length?'<span class="count">'+t('판단 ','Decisions ')+n+' / '+d.groups.length+'</span>':'')+
       (d.history.length?button('undo',t('되돌리기','Undo'),'reset','plain'):'')+'</div><div class="tools">'+
-      (d.groups.length?button('history',t('판단 기록','Review log'),'marklist','plain'):'')+
-      (n||d.memo.size?button('export',t('기록 저장','Export'),'download','btn tiny'):'')+
+      (d.groups.length||d.past.length?button('history',t('판단 기록','Review log'),'marklist','plain'):'')+
+      (hasLog(d)?button('export',t('기록 저장','Export'),'download','btn tiny'):'')+
       (d.kind!=='mine'&&d.groups.length?button('restart',t('다시 체험','Restart'),'reset','plain'):'')+
-      (d.kind==='mine'&&(n||d.memo.size)?button('clearLog',t('판단 기록 지우기','Clear decisions'),'reset','plain'):'')+'</div></div>'
+      (d.kind==='mine'&&hasLog(d)?button('clearLog',t('판단 기록 지우기','Clear decisions'),'reset','plain'):'')+'</div></div>'
   }
   function render(opt={}){
     clearTimeout(autoTimer);
@@ -230,6 +285,11 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       host.innerHTML=inputView();$('#draft').value=stat.input;updateInput();return
     }
     const d=current();
+    if(d.compare){
+      host.innerHTML='<div class="desk compare-mode">'+draftHeader(d)+compareView(d)+bottom(d)+'</div>';
+      if(opt.focus)host.querySelector(opt.focus)?.focus({preventScroll:true});
+      return
+    }
     host.innerHTML='<div class="desk">'+draftHeader(d)+'<div class="desk-body"><div class="paper'+(d.conceal&&!d.done?' masked':'')+'">'+passageTools(d)+'<div id="manuscript" tabindex="0" aria-label="'+t('원고 본문','Draft')+'" lang="'+d.lang+'">'+pageText(d)+'</div></div><div class="review" id="review">'+reviewer(d)+'</div></div>'+bottom(d)+'</div>';
     const paper=$('#manuscript');
     paper.scrollTop=d.scroll;
@@ -244,47 +304,39 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
   }
   function pick(idx){
     const d=current();if(!d.groups[idx])return;
-    rememberScroll();d.cursor=idx;d.conceal=false;d.done=false;
+    rememberScroll();d.cursor=idx;d.conceal=false;d.compare=null;d.done=false;
     render({reveal:true});
     announce(ruleNames()[d.groups[idx].type]);
   }
   function proceed(d){
-    if(d.dec.size===d.groups.length){d.done=true;d.conceal=false;render({focus:'[data-do="history"]'});announce(t('검토 완료','Review complete'));return}
+    d.compare=null;
+    if(decided(d)===d.groups.length){d.done=true;d.conceal=false;render({focus:'[data-do="history"]'});announce(t('검토 완료','Review complete'));return}
     const at=d.order.indexOf(d.cursor);
     for(let i=1;i<=d.order.length;i++){
       const key=d.order[(at+i)%d.order.length];
-      if(!d.dec.has(d.groups[key].key)){d.cursor=key;break}
+      if(!d.records[key].decision){d.cursor=key;break}
     }
     d.done=false;d.conceal=false;
     render({reveal:true,focus:'[data-choose]'});
   }
   function decide(a){
-    const d=current(),g=d.groups[d.cursor];
-    if(!g)return;
+    const d=current(),rec=d.records[d.cursor],now=new Date().toISOString();
+    if(!rec)return;
     rememberScroll();
-    d.history.push({i:d.cursor,prev:d.dec.get(g.key)});
-    if(a==null){d.dec.delete(g.key);render();return}
-    d.dec.set(g.key,{action:a,at:new Date().toISOString()});
+    d.history.push({i:d.cursor,prev:R.snapshot(rec)});
+    if(a==null){R.withdraw(rec,now,d.rev);render();return}
+    R.decide(rec,a,now,d.rev);
     announce(actionName(a)+' · '+t('판단 기록됨','Decision saved'));
     proceed(d)
   }
 
   function exportData(d){
-    const rows=d.groups.filter(g=>d.dec.has(g.key)||d.memo.has(g.key)).map(g=>({
-      sentences:g.rows.map(r=>r.i+1),
-      from:g.rows[0].start,to:g.rows[g.rows.length-1].end,
-      text:d.s.slice(g.rows[0].start,g.rows[g.rows.length-1].end),
-      type:g.type,reasons:g.reasons.map(r=>({rule:r.rule,match:r.t,count:r.n||undefined})),
-      decision:d.dec.get(g.key)?.action||null,
-      note:d.memo.get(g.key)||'',decidedAt:d.dec.get(g.key)?.at||null
-    }));
-    return {format:'SlopKO/3',version:engine.VERSION,exportedAt:new Date().toISOString(),
-      document:{id:d.id,kind:d.kind,language:d.lang,offsets:'UTF-16, NFC, zero-based, end exclusive',characters:Array.from(d.s).length,sentences:d.A.sentences.length,flaggedSentences:d.A.candidates.length,passages:d.groups.length,decisions:d.dec.size},entries:rows}
+    return R.exportLog({documentId:d.id,kind:d.kind,engineVersion:engine.VERSION,revisions:d.revisions,records:d.records,past:d.past,at:new Date().toISOString()});
   }
   function exportModal(d){
     const json=JSON.stringify(exportData(d),null,2);
     openDialog('export',t('판단 기록 저장','Export your decisions'),
-      '<p>'+t('선택한 문장과 메모가 JSON 파일에 포함됩니다. 이 파일을 공유하면 해당 원문도 함께 전달됩니다.','The JSON file includes reviewed passages and notes. Anyone you share it with can read those excerpts.')+'</p><textarea spellcheck="false" id="json" class="json" aria-label="JSON" readonly></textarea><div class="dialog-actions">'+button('saveJson',t('JSON 내려받기','Download JSON'),'download','btn main compact')+button('copyJson',t('JSON 복사','Copy JSON'),'copy','btn compact')+'</div><div class="copy-status" role="status"></div>');
+      '<p>'+t('선택한 문장과 메모가 JSON 파일에 포함됩니다. 이 파일을 공유하면 해당 원문도 함께 전달됩니다.','The JSON file includes reviewed passages and notes. Anyone you share it with can read those excerpts.')+(d.past.length?' '+t('앞 판에서 판단했고 지금 원고에는 없는 대목 '+d.past.length+'건도 들어갑니다.','It also includes '+d.past.length+' record(s) from earlier versions that are no longer flagged in this draft.'):'')+'</p><textarea spellcheck="false" id="json" class="json" aria-label="JSON" readonly></textarea><div class="dialog-actions">'+button('saveJson',t('JSON 내려받기','Download JSON'),'download','btn main compact')+button('copyJson',t('JSON 복사','Copy JSON'),'copy','btn compact')+'</div><div class="copy-status" role="status"></div>');
     $('#json').value=json;
     $('[data-do="saveJson"]').onclick=()=>{
       const blob=new Blob([json],{type:'application/json;charset=utf-8'});
@@ -295,20 +347,22 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     $('[data-do="copyJson"]').onclick=()=>copyText(json,$('#json'),$('.copy-status'));
   }
   function showLog(d){
-    const items=d.order.map((id,i)=>{
-      const g=d.groups[id],rec=d.dec.get(g.key);
-      const full=g.rows.map(r=>r.text).join(' ');
-      const excerpt=full.length>90?full.slice(0,87)+'…':full;
-      const note=d.memo.get(g.key);
-      return '<button data-entry="'+id+'" class="log-entry"><span class="entry-top"><span>'+(i+1)+' · '+esc(ruleNames()[g.type])+'</span><b>'+esc(rec?actionName(rec.action):t('미검토','Pending'))+'</b></span><span lang="'+d.lang+'">'+esc(excerpt)+'</span>'+(note?'<span class="log-note">'+icon('pencil')+esc(note)+'</span>':'')+'</button>'
-    }).join('');
-    openDialog('history',t('판단 기록','Review log'),'<p>'+t('한 항목을 선택하면 원문에서 다시 검토할 수 있습니다. 이 탭을 닫거나 새로고침하면 기록이 사라집니다.','Select an entry to revisit it. Closing or refreshing this tab clears the log.')+'</p><div class="log-list">'+items+'</div>'+((d.dec.size||d.memo.size)?'<div class="dialog-actions">'+button('export',t('기록 저장','Export'),'download','btn main compact')+'</div>':''));
+    const entry=(rec,label)=>{
+      const full=rec.target.text,excerpt=full.length>90?full.slice(0,87)+'…':full;
+      const note=[...rec.tags.map(tagName),rec.scope.level==='scene'?'':scopeName(rec.scope.level)+(rec.scope.character?'('+rec.scope.character+')':''),rec.note].filter(Boolean).join(' · ');
+      const state=rec.decision?actionName(rec.decision.action)+' · '+verdictName(rec.decision.verdict):t('미검토','Pending');
+      return '<span class="entry-top"><span>'+esc(label+ruleNames()[rec.basis.type])+'</span><b>'+esc(state)+(rec.reversal.count?' <i class="turned">'+t('되돌림 '+rec.reversal.count+'회','Reversed ×'+rec.reversal.count)+'</i>':'')+'</b></span><span lang="'+d.lang+'">'+esc(excerpt)+'</span>'+(note?'<span class="log-note">'+icon('pencil')+esc(note)+'</span>':'')
+    };
+    const items=d.order.map((id,i)=>'<button data-entry="'+id+'" class="log-entry">'+entry(d.records[id],(i+1)+' · ')+'</button>').join('')+
+      (d.past.length?'<h3>'+t('앞 판에서 판단한 대목','From earlier versions')+'</h3>'+d.past.map(rec=>'<div class="log-entry past">'+entry(rec,'')+'</div>').join(''):'');
+    openDialog('history',t('판단 기록','Review log'),'<p>'+t('한 항목을 선택하면 원문에서 다시 검토할 수 있습니다. 이 탭을 닫거나 새로고침하면 기록이 사라집니다.','Select an entry to revisit it. Closing or refreshing this tab clears the log.')+'</p><div class="log-list">'+items+'</div>'+(hasLog(d)?'<div class="dialog-actions">'+button('export',t('기록 저장','Export'),'download','btn main compact')+'</div>':''));
     $('#modalContent').onclick=e=>{
       const entry=e.target.closest('[data-entry]');
       if(entry){$('#modal').close();pick(+entry.dataset.entry);if(window.innerWidth<=790)go('#demo')}
       else if(e.target.closest('[data-do="export"]'))exportModal(d);
     };
   }
+  const pastNote=d=>d.past.length?[', 앞 판의 기록 '+d.past.length+'건',' and '+d.past.length+' record(s) from earlier versions']:['',''];
   function handleTask(id){
     const d=current();
     switch(id){
@@ -324,20 +378,30 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       case 'hide':
         rememberScroll();d.conceal=!d.conceal;render({focus:'[data-do="hide"]'});
         announce(d.conceal?t('선택한 대목을 가렸습니다.','Selection hidden.'):t('원문으로 돌아왔습니다.','Passage restored.'));break;
+      case 'compare':
+        rememberScroll();openCompare(d);render({focus:'#compareTitle'});
+        announce(t('원래 판과 가린 판을 나란히 놓았습니다.','Original and masked versions side by side.'));break;
+      case 'widen':{
+        // Text is added above as well: keep the hidden sentence where the reader was looking.
+        const top=()=>host.querySelector('.pick.is-hidden')?.getBoundingClientRect().top??0,was=top();
+        d.compare.span*=2;render();
+        (host.querySelector('[data-do="widen"]')||$('#compareTitle')).focus({preventScroll:true});
+        window.scrollBy({top:top()-was,behavior:'instant'});break}
+      case 'closeCompare':d.compare=null;render({focus:'[data-do="compare"]'});break;
       case 'check':checkInput();break;
       case 'file':$('#openTxt').click();break;
       case 'cancel':stat.edit=false;stat.input=d.raw;stat.check=d.mode;render();break;
       case 'clear':{
         const wipe=()=>{setUndo();stat.mine=null;stat.input='';stat.edit=true;render();$('#draft').focus({preventScroll:true})};
-        const dn=stat.mine?stat.mine.dec.size:0,mn=stat.mine?stat.mine.memo.size:0;
-        if(!dn&&!mn){wipe();break}
-        openDialog('confirm',t('원고를 지울까요?','Clear this draft?'),'<p>'+t('원고와 함께 이 원고의 판단 '+dn+'건, 메모 '+mn+'건도 화면에서 지워집니다. ‘이전 원고 복원’으로 한 번 되돌릴 수 있습니다. 판단 기록을 남기려면 먼저 ‘기록 저장’으로 내려받으세요.','Clearing the text also clears '+dn+' decision(s) and '+mn+' note(s) for it. You can restore the previous draft once. Export your decisions first if you want to keep them.')+'</p><div class="dialog-actions">'+button('yes',t('원고 지우기','Clear text'),null,'btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
+        const dn=stat.mine?decided(stat.mine):0,mn=stat.mine?noted(stat.mine):0;
+        if(!stat.mine||!hasLog(stat.mine)){wipe();break}
+        openDialog('confirm',t('원고를 지울까요?','Clear this draft?'),'<p>'+t('원고와 함께 이 원고의 판단 '+dn+'건, 메모 '+mn+'건'+pastNote(stat.mine)[0]+'도 화면에서 지워집니다. ‘이전 원고 복원’으로 한 번 되돌릴 수 있습니다. 판단 기록을 남기려면 먼저 ‘기록 저장’으로 내려받으세요.','Clearing the text also clears '+dn+' decision(s) and '+mn+' note(s) for it'+pastNote(stat.mine)[1]+'. You can restore the previous draft once. Export your decisions first if you want to keep them.')+'</p><div class="dialog-actions">'+button('yes',t('원고 지우기','Clear text'),null,'btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
         $('[data-do="yes"]').onclick=()=>{$('#modal').close();wipe()};
         $('[data-do="no"]').onclick=()=>$('#modal').close();
         break}
       case 'clearLog':
-        openDialog('confirm',t('판단 기록을 지울까요?','Clear your decisions?'),'<p>'+t('이 원고의 판단 '+d.dec.size+'건과 메모 '+d.memo.size+'건을 지웁니다. 원고는 그대로 둡니다. 지운 기록은 되돌릴 수 없으니 필요하면 먼저 ‘기록 저장’으로 내려받으세요.','This clears '+d.dec.size+' decision(s) and '+d.memo.size+' note(s). Your text stays. This cannot be undone, so export first if you need them.')+'</p><div class="dialog-actions">'+button('yes',t('판단 기록 지우기','Clear decisions'),null,'btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
-        $('[data-do="yes"]').onclick=()=>{$('#modal').close();d.dec.clear();d.memo.clear();d.history=[];d.done=false;d.conceal=false;d.cursor=d.order[0]??-1;render();announce(t('판단 기록을 지웠습니다. 원고는 그대로입니다.','Decisions cleared. Your text is unchanged.'))};
+        openDialog('confirm',t('판단 기록을 지울까요?','Clear your decisions?'),'<p>'+t('이 원고의 판단 '+decided(d)+'건과 메모 '+noted(d)+'건'+pastNote(d)[0]+'을 지웁니다. 원고는 그대로 둡니다. 지운 기록은 되돌릴 수 없으니 필요하면 먼저 ‘기록 저장’으로 내려받으세요.','This clears '+decided(d)+' decision(s) and '+noted(d)+' note(s)'+pastNote(d)[1]+'. Your text stays. This cannot be undone, so export first if you need them.')+'</p><div class="dialog-actions">'+button('yes',t('판단 기록 지우기','Clear decisions'),null,'btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
+        $('[data-do="yes"]').onclick=()=>{$('#modal').close();d.records=R.open(d.s,d.groups,d.rev);d.past=[];d.revisions=d.revisions.slice(-1);d.history=[];d.done=false;d.conceal=false;d.compare=null;d.cursor=d.order[0]??-1;render();announce(t('판단 기록을 지웠습니다. 원고는 그대로입니다.','Decisions cleared. Your text is unchanged.'))};
         $('[data-do="no"]').onclick=()=>$('#modal').close();
         break;
       case 'undoInput':
@@ -350,37 +414,59 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       case 'unjudge':decide(null);break;
       case 'undo':{
         const item=d.history.pop();if(!item)break;
-        const g=d.groups[item.i];if(item.prev)d.dec.set(g.key,item.prev);else d.dec.delete(g.key);
+        Object.assign(d.records[item.i],item.prev);
         pick(item.i);announce(t('직전 판단을 되돌렸습니다.','Last decision undone.'));break
       }
     }
   }
+  // On the document, because clicking plain text moves the focus out of the desk.
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&host.querySelector('.mask-compare')&&!$('#modal').open){e.preventDefault();handleTask('closeCompare')}
+  });
+  function refreshBottom(d){const f=host.querySelector('.desk-bottom');if(f)f.outerHTML=bottom(d)}
   host.addEventListener('click',e=>{
-    const b=e.target.closest('[data-do],[data-pick],[data-choose]');
+    const b=e.target.closest('[data-do],[data-pick],[data-choose],[data-hide],[data-tag]');
     if(!b||b.disabled)return;
     if(b.hasAttribute('data-pick')){
       if(!b.matches('button')&&String(getSelection()).length)return;
       const isKeyboard=e.detail===0,idx=+b.dataset.pick;pick(idx);
       if(isKeyboard)host.querySelector('[data-pick="'+idx+'"]')?.focus({preventScroll:true});
     }else if(b.dataset.choose)decide(b.dataset.choose);
+    else if(b.dataset.hide){
+      if(!b.matches('button')&&String(getSelection()).length)return;
+      const d=current(),[from,to]=b.dataset.hide.split('-').map(Number),pane=b.matches('.pick');
+      d.compare.hide={from,to};noteCompare(d);
+      render({focus:(pane?'.pick':'.dot-pick')+'[data-hide="'+b.dataset.hide+'"]'});
+      announce(t(sentenceNo(from,to)+'을 가렸습니다.',sentenceNo(from,to)+' hidden.'));
+    }else if(b.dataset.tag){
+      const d=current(),rec=d.records[d.cursor];
+      R.toggleTag(rec,b.dataset.tag);b.setAttribute('aria-pressed',rec.tags.includes(b.dataset.tag));refreshBottom(d);
+    }
     else handleTask(b.dataset.do);
   });
   host.addEventListener('keydown',e=>{
     if(e.target.id==='draft'&&(e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();checkInput()}
-    if(e.target.matches('.frag')&&(e.key===' '||e.key==='Enter')){e.preventDefault();e.target.click()}
+    if(e.target.matches('.frag,.pick')&&(e.key===' '||e.key==='Enter')){e.preventDefault();e.target.click()}
   });
   host.addEventListener('input',e=>{
     if(e.target.id==='draft'){
       stat.input=e.target.value;updateInput()
     }else if(e.target.id==='memo'){
-      const d=current(),g=d.groups[d.cursor];
-      if(e.target.value.trim())d.memo.set(g.key,e.target.value);else d.memo.delete(g.key);
-      const f=host.querySelector('.desk-bottom');if(f)f.outerHTML=bottom(d)
+      const d=current();
+      d.records[d.cursor].note=e.target.value.trim()?e.target.value:'';refreshBottom(d)
+    }else if(e.target.id==='scopeWho'){
+      const d=current();R.setScope(d.records[d.cursor],'character',e.target.value)
     }
   });
   host.addEventListener('change',async e=>{
     const field=e.target;
     if(field.id==='checkLang'){stat.check=field.value;updateInput()}
+    else if(field.id==='scope'){
+      const d=current(),who=$('#scopeWho');
+      R.setScope(d.records[d.cursor],field.value,who.value);
+      who.hidden=field.value!=='character';if(!who.hidden)who.focus();
+      refreshBottom(d)
+    }
     else if(field.id==='sample'){rememberScroll();stat.sample=field.value;stat.sourceLang=ui();render();$('#sample').focus({preventScroll:true})}
     else if(field.id==='openTxt'&&field.files[0]){
       const f=field.files[0];field.value='';
@@ -406,7 +492,7 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
   function profile(){
     const d=current();
     if(!d||stat.mode==='mine'&&stat.edit)return [];
-    return d.groups.filter(g=>d.dec.has(g.key)).map(g=>({kind:g.type,label:ruleNames()[g.type],action:actionName(d.dec.get(g.key).action),kept:d.dec.get(g.key).action==='keep'}));
+    return d.records.filter(r=>r.decision).map(r=>({kind:r.basis.type,label:ruleNames()[r.basis.type],action:actionName(r.decision.action),kept:r.decision.action==='keep'}));
   }
   render();
   return {onLanguage,mode,profile,ruleNames};
