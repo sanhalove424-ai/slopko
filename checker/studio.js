@@ -24,7 +24,7 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
   const actIcon={keep:'check',revise:'pencil',cut:'cut',defer:'clock'};
   function actionName(a){return ({keep:t('유지','Keep'),revise:t('다듬기','Revise'),cut:t('덜어내기','Cut'),defer:t('보류','Defer')})[a]}
   const stat = {
-    mode:'sample',sample:'tide',sourceLang:'ko',
+    prior:null,pending:null,mode:'sample',sample:'tide',sourceLang:'ko',
     cache:new Map(), mine:null, input:'', check:'auto', edit:true, undo:null
   };
   let autoTimer=0, readId=0;
@@ -37,9 +37,95 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const order=groups.map(g=>g.i);
     const byLine=Object.create(null);
     groups.forEach(g=>g.rows.forEach(row=>{byLine[row.i]=g.i}));
-    return {raw,s,A,lang,mode,kind,groups,order,byLine,dec:new Map(),memo:new Map(),cursor:order[0]??-1,
+    return {raw,s,A,lang,mode,kind,groups,order,byLine,dec:new Map(),memo:new Map(),past:new Map(),orphans:[],cursor:order[0]??-1,
       conceal:false,done:false,scroll:0,history:[],id:Date.now().toString(36)+'-'+(++readId)};
   }
+  const scopes=['scene','character','work'],tags=['repeat','pace','voice','payoff','like'];
+  const scopeName=k=>({scene:t('이 장면만','This scene'),character:t('인물 말버릇','Character voice'),work:t('작품 전체','Whole work')})[k];
+  const tagName=k=>({repeat:t('의도한 반복','Intended repeat'),pace:t('속도','Pace'),voice:t('인물 목소리','Voice'),payoff:t('나중에 회수','Pays off later'),like:t('그냥 좋음','I like it')})[k];
+  const newId=()=>'p-'+(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
+  const cutText=(d,g)=>g.text??(g.text=d.s.slice(g.rows[0].start,g.rows[g.rows.length-1].end));
+  const nearText=(d,g)=>[d.A.sentences[g.from-1]?.text||'',d.A.sentences[g.to+1]?.text||''];
+  const around=(d,text)=>d.groups.filter(g=>cutText(d,g)===text);
+  // 같은 구절이 여럿이면 몇 번째 것이었는지와 나머지의 앞뒤 문장도 적어 둔다. 판단하지 않은 구절과 섞이지 않게 하려는 것이다.
+  const toRecord=(d,g)=>{
+    const [prev,next]=nearText(d,g),text=cutText(d,g),all=around(d,text);
+    return {text,prev,next,same:all.length>1?all.map(x=>nearText(d,x)):undefined,nth:all.length>1?all.indexOf(g):undefined,
+      type:g.type,dec:d.dec.get(g.key)||null,past:d.past.get(g.key)||undefined,note:d.memo.get(g.key)||''}
+  };
+  const touched=(d,g)=>d.dec.has(g.key)||d.memo.has(g.key)||d.past.has(g.key);
+  const records=d=>d.groups.filter(g=>touched(d,g)).map(g=>toRecord(d,g)).concat(d.orphans);
+  // 새 원고에서 구절의 앞 세 문장과 뒤 세 문장. 바로 곁이 가장 센 근거이고, 사이에 문장이 끼었으면 약한 근거다.
+  const sides=(d,g)=>[[1,2,3].map(k=>d.A.sentences[g.from-k]?.text||''),[1,2,3].map(k=>d.A.sentences[g.to+k]?.text||'')];
+  function near([p,n],[before,after],lines){
+    if(p===before[0]&&n===after[0])return 4;
+    const a=!p?+!before[0]:p===before[0]?2:+before.includes(p),b=!n?+!after[0]:n===after[0]?2:+after.includes(n);
+    if(a===2||b===2)return a+b;
+    return a&&b?2:p&&a&&n&&!lines.has(n)||n&&b&&p&&!lines.has(p)?1:0;
+  }
+  // 옛 원고의 같은 구절들(a)과 새 원고의 같은 구절들(b)을 순서대로 짝짓는다. 짝이 하나로 정해질 때만 번호를 주고, 아니면 -1.
+  function align(a,b,lines){
+    const n=a.length,m=b.length,grid=()=>Array.from({length:n+1},()=>Array(m+1).fill(0)),F=grid(),B=grid(),w=a.map(x=>b.map(y=>near(x,y,lines)));
+    for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)F[i][j]=Math.max(F[i-1][j],F[i][j-1],w[i-1][j-1]?F[i-1][j-1]+w[i-1][j-1]:0);
+    for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)B[i][j]=Math.max(B[i+1][j],B[i][j+1],w[i][j]?B[i+1][j+1]+w[i][j]:0);
+    return a.map((_,i)=>{
+      const fit=b.map((_,j)=>j).filter(j=>w[i][j]&&F[i][j]+w[i][j]+B[i+1][j+1]===F[n][m]);
+      return fit.length===1&&!F[i].some((v,k)=>v+B[i+1][k]===F[n][m])?fit[0]:-1
+    });
+  }
+  // 문장 번호가 아니라 구절 원문과 앞뒤 문장으로 판단을 옮긴다. 자리가 분명하지 않으면 옮기지 않고 따로 남긴다.
+  function attach(d,recs){
+    let moved=0,same=0;const left=[],lines=new Set(d.A.sentences.map(x=>x.text));
+    const texts=[...new Set(recs.map(x=>x.text))];
+    texts.forEach(text=>{
+      const spots=around(d,text),where=spots.map(g=>sides(d,g)),mine=recs.filter(x=>x.text===text);
+      const live=mine.filter(x=>!x.why),known=live.find(x=>x.same)?.same,list=known||live.map(x=>[x.prev,x.next]),fit=align(list,where,lines),used=new Set();
+      mine.forEach(x=>{
+        let j=-1;
+        if(x.why){const c=where.map((_,k)=>k).filter(k=>near([x.prev,x.next],where[k],lines)===4);if(c.length===1)j=c[0]}
+        else{
+          const i=known?x.nth??-1:live.indexOf(x);j=fit[i]??-1;
+          // 옛 원고에도 새 원고에도 하나뿐인데 앞뒤가 다 바뀐 경우. 옛 앞뒤 문장이 다른 곳에 남아 있으면 원래 자리는 지워졌거나 고쳐 쓴 것이다.
+          if(j<0&&list.length===1&&spots.length===1&&!lines.has(x.prev)&&!lines.has(x.next))j=0;
+        }
+        const g=spots[j],now=g&&d.dec.get(g.key);
+        if(g&&now&&x.dec&&now.pid===x.dec.pid&&now.action===x.dec.action){same++;return}
+        if(!g||used.has(j)||touched(d,g)){left.push({...x,why:!spots.length?(d.s.includes(text)?'recheck':'gone'):g?'taken':'ambiguous'});return}
+        used.add(j);
+        if(x.dec)d.dec.set(g.key,x.dec);if(x.past)d.past.set(g.key,x.past);if(x.note)d.memo.set(g.key,x.note);
+        if(x.dec||x.note)moved++;
+      });
+    });
+    d.orphans=d.orphans.concat(left);return {moved,same,left:left.filter(x=>x.dec||x.note).length};
+  }
+  // 두 글에 똑같이 남은 문장의 비율. 짧은 쪽을 기준으로 한다.
+  function overlap(a,b){
+    const count=new Map();let hit=0;b.A.sentences.forEach(x=>count.set(x.text,(count.get(x.text)||0)+1));
+    a.A.sentences.forEach(x=>{const n=count.get(x.text)||0;if(n){hit++;count.set(x.text,n-1)}});
+    return hit/Math.max(1,Math.min(a.A.sentences.length,b.A.sentences.length));
+  }
+  // 고친 원고인지 다른 원고인지. 분명할 때만 스스로 정하고 나머지는 작가에게 묻는다.
+  function relation(a,b){
+    const share=overlap(a,b);if(share>=.5)return 'same';
+    return share<=.1&&Math.min(a.A.sentences.length,b.A.sentences.length)>=10?'other':'ask';
+  }
+  // 이 탭 안에서만 버틴다(새로고침·이동). 탭을 닫으면 사라진다.
+  const KEY='slopko/4';
+  const pack=d=>d&&{raw:d.raw,mode:d.mode,id:d.id,parent:d.parent,recs:records(d)};
+  // 같은 글에 그대로 되살린다. 자리를 못 찾았던 기록은 다시 붙이지 않고 그대로 둔다.
+  const revive=(d,recs)=>{attach(d,recs.filter(x=>!x.why));d.orphans.push(...recs.filter(x=>x.why));return d};
+  const unpack=v=>v?Object.assign(revive(checkState(v.raw,v.mode,'mine'),v.recs),{id:v.id,parent:v.parent}):null;
+  function save(){try{
+    if(!stat.input&&!stat.mine&&!stat.prior&&!stat.pending){sessionStorage.removeItem(KEY);return}
+    sessionStorage.setItem(KEY,JSON.stringify({input:stat.input,check:stat.check,edit:stat.edit,mine:pack(stat.mine),prior:pack(stat.prior),pending:stat.pending}))
+  }catch{}}
+  function restore(){try{
+    const v=JSON.parse(sessionStorage.getItem(KEY)||'null');if(!v)return;
+    stat.input=v.input||'';stat.check=v.check||'auto';stat.edit=v.edit!==false;
+    stat.mine=unpack(v.mine);stat.prior=unpack(v.prior);stat.pending=v.pending||null;
+  }catch{}}
+  // http로 연 페이지처럼 crypto.subtle이 없으면 해시만 비우고 나머지는 그대로 동작한다.
+  const sha=async x=>!crypto.subtle?null:[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x)))].map(b=>b.toString(16).padStart(2,'0')).join('');
   function current(){
     if(stat.mode==='mine')return stat.mine;
     const name=stat.sample,lang=name==='e0'?'ko':stat.sourceLang;
@@ -89,10 +175,10 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const canCancel=Boolean(stat.mine);
     return '<div class="desk input-mode"><div class="desk-head"><div class="input-title">'+icon('doc')+t('내 원고','My draft')+'</div><div class="input-head-options">'+
     '<label class="check-option"><span>'+t('검사 언어','Check in')+'</span><select id="checkLang">'+options(['auto','ko','en'],stat.check,x=>x==='auto'?t('자동','Auto'):langName(x))+'</select></label>'+
-    button('file',t('파일 열기','Open file'),'upload','btn tiny')+'<input type="file" accept=".txt,.md,text/plain,text/markdown" id="openTxt" hidden></div></div>'+
+    button('file',t('파일 열기','Open file'),'upload','btn tiny')+'<input type="file" accept=".txt,.md,text/plain,text/markdown" id="openTxt" hidden>'+button('loadLog',t('기록 불러오기','Import log'),'download','btn tiny')+'<input type="file" accept=".json,application/json" id="openLog" hidden></div></div>'+
     '<div class="input-body"><textarea id="draft" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="'+t('내 원고 입력','Enter your draft')+'" placeholder="'+t('검사할 문장이나 한 회차를 붙여 넣으세요.\\n텍스트 파일(.txt, .md)도 열 수 있습니다.','Paste a passage or a full chapter here.\\nYou can also open a plain text file (.txt or .md).').replace(/\\n/g,'&#10;')+'"></textarea>'+
     '<div class="input-count"><span id="draftCount"></span><div class="row">'+(stat.undo?button('undoInput',t('이전 원고 복원','Restore previous draft'),'reset','plain'):'')+button('clear',t('원고 지우기','Clear text'),null,'plain')+'</div></div></div>'+
-    '<div class="desk-bottom"><div><div id="inputInfo" aria-live="polite"></div><span class="smalltext">'+t('입력한 원고와 판단은 새로고침하면 사라집니다.','Your text and decisions are cleared on refresh.')+'</span></div><div class="row">'+
+    '<div class="desk-bottom"><div><div id="inputInfo" aria-live="polite"></div><span class="smalltext">'+t('원고와 판단, 메모는 이 탭을 닫으면 사라집니다.','Your text, decisions and notes are cleared when you close this tab.')+'</span></div><div class="row">'+
     (canCancel?button('cancel',t('검사 결과로 돌아가기','Back to results'),null,'plain'):'')+button('check',t('원고 검사하기','Check draft'),'scan','btn main compact')+'</div></div></div>';
   }
   function updateInput(){
@@ -115,21 +201,60 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     }
   }
   function setUndo(){
-    stat.undo={input:stat.input,check:stat.check,mine:stat.mine,edit:stat.edit};
+    stat.undo={input:stat.input,check:stat.check,mine:stat.mine,prior:stat.prior,edit:stat.edit};
   }
   function loadInput(text){
-    if(stat.input!==text&&(stat.input||stat.mine))setUndo();
+    if(stat.mine&&stat.input===text){stat.mode='mine';stat.edit=true;render();return}
+    if(stat.input||stat.mine)setUndo();
+    stat.prior=stat.mine||stat.prior;
     stat.mode='mine';stat.input=text;stat.edit=true;stat.check='auto';stat.mine=null;render();
     $('#draft')?.focus({preventScroll:true});
   }
+  const ask=(title,body,yes,no,onYes,onNo)=>{
+    openDialog('confirm',title,'<p>'+body+'</p><div class="dialog-actions">'+button('yes',yes,null,'btn main compact')+button('no',no,null,'btn compact')+'</div>');
+    $('[data-do="yes"]').onclick=()=>{$('#modal').close();onYes()};
+    $('[data-do="no"]').onclick=()=>{$('#modal').close();onNo()};
+  };
   function checkInput(){
     if(!stat.input.trim()||stat.input.length>LIMIT)return;
-    if(!stat.mine||stat.mine.raw!==stat.input||stat.mine.mode!==stat.check){
-      if(stat.mine)stat.undo={input:stat.mine.raw,check:stat.mine.mode,mine:stat.mine,edit:false};
-      stat.mine=checkState(stat.input,stat.check,'mine');
-    }
+    if(stat.mine&&stat.mine.raw===stat.input&&stat.mine.mode===stat.check){showResult();return}
+    const next=checkState(stat.input,stat.check,'mine'),before=stat.mine||stat.prior,kept=before?records(before):[],n=kept.filter(x=>x.dec||x.note).length;
+    const kin=kept.length?relation(before,next):'other';
+    if(kin!=='ask'||!n){adopt(next,before,kin==='same',n);return}
+    ask(t('앞 원고를 고친 글인가요?','Is this a revision of the last draft?'),
+      t('앞 원고에 남긴 판단과 메모가 '+n+'건 있습니다. 고친 글이면 이어 가고, 다른 글이면 새로 시작합니다. 새로 시작해도 ‘이전 원고 복원’으로 한 번 돌아갈 수 있습니다.','The last draft has '+n+' decision(s) or note(s). Carry them over if this is a revision, or start fresh if it is a different text. You can still restore the previous draft once.'),
+      t('고친 글, 이어 가기','Revision, carry over'),t('다른 글, 새로 시작','Different, start fresh'),()=>adopt(next,before,true,n),()=>adopt(next,before,false,n));
+  }
+  function adopt(next,before,same,n){
+    if(before)stat.undo={input:before.raw,check:before.mode,mine:before,prior:null,edit:false};
+    stat.mine=next;stat.prior=null;
+    if(before&&same){
+      const r=attach(next,records(before));next.id=before.id;next.parent=before.parent;
+      if(before.s!==next.s)sha(before.s).then(h=>{next.parent=h;save()});
+      if(n)toast(t((r.moved?'판단과 메모 '+r.moved+'건을 이어 왔습니다. ':'')+(r.left?'구절이 바뀌어 못 옮긴 '+r.left+'건은 판단 기록에 남겼습니다.':''),r.moved+' carried over.'+(r.left?' '+r.left+' without a place kept in the review log.':'')));
+    }else if(n)toast(t('다른 원고로 보고 새로 시작했습니다. 앞 원고의 판단 '+n+'건은 원고 편집의 ‘이전 원고 복원’으로 볼 수 있습니다.','Started fresh as a different text. Use “Restore previous draft” in the editor to get back '+n+' decision(s).'));
+    showResult();
+  }
+  function showResult(){
     stat.edit=false;render();go('#demo');
     announce(t('검사 완료. 검토할 곳 '+stat.mine.groups.length+'개.','Check complete. '+stat.mine.groups.length+' passages.'));
+    if(stat.pending)mergeLog();
+  }
+  // 불러온 기록을 붙인다. 지금 판단이 먼저이고, 기록에 적힌 원고 해시가 다르면 알린다.
+  async function mergeLog(){
+    const file=stat.pending,d=stat.mine,hash=await sha(d.s);if(stat.mine!==d||stat.pending!==file)return;
+    const trial=checkState(d.raw,d.mode,'mine'),own=records(d);
+    revive(trial,own);const r=attach(trial,file.recs),n=r.moved+r.left,exact=file.doc.hash===hash;
+    const skipped=file.skipped?t(' 읽지 못한 '+file.skipped+'건은 건너뛰었습니다.',' Skipped '+file.skipped+' unreadable.'):'';
+    const done=()=>{
+      Object.assign(trial,{id:own.length?d.id:file.doc.id||d.id,parent:own.length?d.parent:exact?file.doc.parent:file.doc.hash||d.parent,history:d.history,cursor:d.cursor,scroll:d.scroll});
+      stat.mine=trial;stat.pending=null;render();
+      toast(!n?t('이미 모두 들어 있는 기록입니다.','Every record in this log is already here.')+skipped:t('기록 '+n+'건 가운데 '+r.moved+'건을 붙였습니다.'+(r.left?' '+r.left+'건은 판단 기록에 따로 남겼습니다.':'')+(exact||!file.doc.hash?'':' 기록을 저장한 뒤에 원고가 바뀌었습니다.'),r.moved+' of '+n+' record(s) placed.'+(exact||!file.doc.hash?'':' The draft has changed since this log was saved.'))+skipped);
+    };
+    if(exact||r.moved*2>=n){done();return}
+    ask(t('다른 원고의 기록 같습니다','This log may be from another draft'),
+      t('기록 '+n+'건 가운데 '+r.moved+'건만 이 원고에서 자리를 찾았습니다. 그래도 불러오면 나머지는 판단 기록에 따로 남습니다.','Only '+r.moved+' of '+n+' record(s) match this draft. If you import anyway, the rest stay in the review log.')+esc(skipped),
+      t('그래도 불러오기','Import anyway'),t('불러오지 않기','Do not import'),done,()=>{stat.pending=null;save()});
   }
   function draftHeader(d){
     const isMine=d.kind==='mine';
@@ -181,12 +306,21 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     if(!pieces.length)return '<span class="blank">'+t('이 대목을 가리면 남는 문장이 없습니다.','Hiding this passage leaves no other sentences.')+'</span>';
     return pieces.join('')
   }
+  function comparePanes(d){
+    const g=d.groups[d.cursor],S=d.A.sentences,a0=g.rows[0].start,b0=g.rows[g.rows.length-1].end;
+    const a=d.s.lastIndexOf('\n',Math.max(0,S[Math.max(0,g.from-6)].start-1))+1;
+    const e=d.s.indexOf('\n',S[Math.min(S.length-1,g.to+6)].end),b=e<0?d.s.length:e;
+    const L=d.s.slice(a,a0),R=d.s.slice(b0,b),l=L.trimEnd(),r=R.trimStart(),gl=L.slice(l.length),gr=R.slice(0,R.length-r.length);
+    const pane=(id,name,html)=>'<section class="pane" aria-labelledby="'+id+'"><h4 id="'+id+'">'+name+'</h4><div class="pane-text" lang="'+d.lang+'">'+html+'</div></section>';
+    return '<div class="panes">'+pane('pOrig',t('원본','Original'),esc(L)+'<mark class="aqua">'+esc(d.s.slice(a0,b0))+'</mark>'+esc(R))+
+      pane('pMask',t('가린 판','Without it'),esc(l)+'<i class="seam" role="img" aria-label="'+t('가린 자리','Hidden here')+'"></i>'+esc(l&&r?(gl.length>=gr.length?gl:gr):'')+esc(r))+'</div>'
+  }
   function passageTools(d){
     if(!d.groups.length)return '';
     const g=d.groups[d.cursor];
     if(d.done)return '<div class="paper-tools">'+icon('check')+t('검토 완료 · 원문 그대로','Review complete · original intact')+'</div>';
     const n=g.rows.length,mask=d.conceal;
-    return '<div class="paper-tools"><span>'+ (mask?t('선택한 '+n+'문장을 잠시 가렸습니다.',n+' sentence'+(n>1?'s':'')+' hidden temporarily.'):t('밑줄 친 문장을 선택해 보세요.','Select an underlined sentence.'))+'</span><button class="mask-link" aria-pressed="'+mask+'" data-do="hide">'+icon(mask?'eye':'hide')+(mask?t('원문 다시 보기','Restore passage'):t((n===1?'한 문장':n===2?'두 문장':n+'문장')+' 가려 읽기','Hide '+n+' sentence'+(n>1?'s':'')))+'</button></div>'
+    return '<div class="paper-tools"><span>'+ (mask?t('선택한 '+n+'문장을 잠시 가렸습니다.',n+' sentence'+(n>1?'s':'')+' hidden temporarily.'):t('밑줄 친 문장을 선택해 보세요.','Select an underlined sentence.'))+'</span><span class="mask-pair"><button class="mask-link wide-only" aria-pressed="'+!!d.compare+'" data-do="compare">'+(d.compare?t('비교 닫기','Close'):t('나란히 비교','Compare'))+'</button><button class="mask-link" aria-pressed="'+mask+'" data-do="hide">'+icon(mask?'eye':'hide')+(mask?t('원문 다시 보기','Restore passage'):t((n===1?'한 문장':n===2?'두 문장':n+'문장')+' 가려 읽기','Hide '+n+' sentence'+(n>1?'s':'')))+'</button></span></div>'
   }
   function noHits(d){
     return '<div class="zero">'+icon('scan')+'<h3>'+t('표시한 문장이 없습니다','No matches')+'</h3><p>'+t('현재 규칙에 걸린 표현이 없습니다. 인물의 동기나 장면의 개연성까지 확인하는 기능은 아직 없습니다.','No current rule matched. This tool cannot assess character motivation or scene logic.')+'</p>'+button(d.kind==='mine'?'edit':'mine',t('다른 원고 검사','Check another draft'),'doc','btn compact')+'</div>'
@@ -209,8 +343,9 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const keyGroup=g.type==='XT'||g.type==='X'||g.type==='T'||g.type==='V'||g.type==='G';
     return '<div class="review-header"><div>'+icon('scan')+t('검토할 곳','Review')+' <b>'+(pos+1)+' / '+n+'</b></div>'+picks+'</div>'+
       '<div class="review-content"><div class="line-no">'+line+'</div><h3>'+esc(labels[g.type])+'</h3><div class="reasons'+(keyGroup?' gold':'')+'" lang="'+d.lang+'">'+crop+full+'</div><p class="prompt">'+esc(prompts(g,d))+'</p></div>'+
-      '<div class="verdict"><details class="memo"'+(memo?' open':'')+'><summary>'+icon('pencil')+t('판단 이유 메모','Note your reason')+'</summary><textarea id="memo" maxlength="500" rows="2" spellcheck="false" aria-label="'+t('판단 이유','Decision note')+'" placeholder="'+t('예를 들어, 이 반복이 있어야 마지막 대사가 산다.','What would the scene lose?')+'">'+esc(memo)+'</textarea></details>'+
+      '<div class="verdict"><details class="memo"'+(memo?' open':'')+'><summary>'+icon('pencil')+t('판단 이유 메모','Note your reason')+'</summary><textarea id="memo" maxlength="500" rows="2" spellcheck="false" aria-label="'+t('판단 이유','Decision note')+'" placeholder="'+t('예를 들어, 이 반복이 있어야 마지막 대사가 산다.','For example: the last line needs this repetition.')+'">'+esc(memo)+'</textarea></details>'+
       '<div class="choices" role="group" aria-label="'+t('작가의 판단','Your decision')+'">'+actions.map(a=>'<button class="choice" data-choose="'+a+'" aria-pressed="'+(a===rec?.action)+'">'+icon(actIcon[a])+actionName(a)+'</button>').join('')+'</div>'+
+      (rec?.action==='keep'?'<div class="why-keep"><div role="group" aria-label="'+t('살린 이유','Why keep it')+'">'+tags.map(k=>'<button type="button" class="tag" data-tag="'+k+'" aria-pressed="'+(rec.tag===k)+'">'+tagName(k)+'</button>').join('')+'</div><label>'+t('적용','Applies to')+' <select id="scope">'+options(scopes,rec.scope,scopeName)+'</select></label></div>':'')+
       (rec?'<div class="choice-foot">'+button('unjudge',t('선택 취소','Clear decision'),null,'plain')+button('next',d.dec.size===n?t('결과 보기','Summary'):t('다음 표시','Next flag'),null,'plain')+'</div>':'')+'</div>'
   }
   function bottom(d){
@@ -219,18 +354,18 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     return '<div class="desk-bottom"><div class="bottom-label"><span>'+label+'</span>'+(d.groups.length?'<span class="count">'+t('판단 ','Decisions ')+n+' / '+d.groups.length+'</span>':'')+
       (d.history.length?button('undo',t('되돌리기','Undo'),'reset','plain'):'')+'</div><div class="tools">'+
       (d.groups.length?button('history',t('판단 기록','Review log'),'marklist','plain'):'')+
-      (n||d.memo.size?button('export',t('기록 저장','Export'),'download','btn tiny'):'')+
+      (n||d.memo.size||d.orphans.length?button('export',t('기록 저장','Export'),'download','btn tiny'):'')+
       (d.kind!=='mine'&&d.groups.length?button('restart',t('다시 체험','Restart'),'reset','plain'):'')+
-      (d.kind==='mine'&&(n||d.memo.size)?button('clearLog',t('판단 기록 지우기','Clear decisions'),'reset','plain'):'')+'</div></div>'
+      (d.kind==='mine'&&(n||d.memo.size||d.orphans.length)?button('clearLog',t('판단 기록 지우기','Clear decisions'),'reset','plain'):'')+'</div></div>'
   }
   function render(opt={}){
-    clearTimeout(autoTimer);
+    clearTimeout(autoTimer);save();
     $$('.modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===stat.mode?'true':'false'));
     if(stat.mode==='mine'&&stat.edit){
       host.innerHTML=inputView();$('#draft').value=stat.input;updateInput();return
     }
     const d=current();
-    host.innerHTML='<div class="desk">'+draftHeader(d)+'<div class="desk-body"><div class="paper'+(d.conceal&&!d.done?' masked':'')+'">'+passageTools(d)+'<div id="manuscript" tabindex="0" aria-label="'+t('원고 본문','Draft')+'" lang="'+d.lang+'">'+pageText(d)+'</div></div><div class="review" id="review">'+reviewer(d)+'</div></div>'+bottom(d)+'</div>';
+    host.innerHTML='<div class="desk">'+draftHeader(d)+'<div class="desk-body"><div class="paper'+(d.conceal&&!d.done?' masked':'')+'">'+passageTools(d)+'<div id="manuscript" tabindex="0" aria-label="'+t('원고 본문','Draft')+'" lang="'+d.lang+'"'+(d.compare&&!d.done?' hidden':'')+'>'+pageText(d)+'</div>'+(d.compare&&!d.done?comparePanes(d):'')+'</div><div class="review" id="review">'+reviewer(d)+'</div></div>'+bottom(d)+'</div>';
     const paper=$('#manuscript');
     paper.scrollTop=d.scroll;
     if(opt.reveal||(!d.conceal&&!d.scroll)){
@@ -262,27 +397,48 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const d=current(),g=d.groups[d.cursor];
     if(!g)return;
     rememberScroll();
-    d.history.push({i:d.cursor,prev:d.dec.get(g.key)});
-    if(a==null){d.dec.delete(g.key);render();return}
-    d.dec.set(g.key,{action:a,at:new Date().toISOString()});
+    const was=d.dec.get(g.key),past=d.past.get(g.key),at=new Date().toISOString();
+    d.history.push({i:d.cursor,prev:was,past});
+    if(a==null){
+      if(was){d.dec.delete(g.key);d.past.set(g.key,{pid:was.pid,log:[...was.log,{action:'clear',at}]})}
+      render();return
+    }
+    d.past.delete(g.key);
+    d.dec.set(g.key,{pid:was?.pid||past?.pid||newId(),action:a,scope:was?.scope||'scene',tag:a==='keep'?was?.tag||null:null,seen:d.compare?'compare':d.conceal?'hide':'text',at,log:[...(was?.log||past?.log||[]),{action:a,at}]});
     announce(actionName(a)+' · '+t('판단 기록됨','Decision saved'));
-    proceed(d)
+    if(a==='keep'&&d.kind==='mine')render({focus:'[data-tag]'});else proceed(d)
   }
 
-  function exportData(d){
-    const rows=d.groups.filter(g=>d.dec.has(g.key)||d.memo.has(g.key)).map(g=>({
-      sentences:g.rows.map(r=>r.i+1),
-      from:g.rows[0].start,to:g.rows[g.rows.length-1].end,
-      text:d.s.slice(g.rows[0].start,g.rows[g.rows.length-1].end),
-      type:g.type,reasons:g.reasons.map(r=>({rule:r.rule,match:r.t,count:r.n||undefined})),
-      decision:d.dec.get(g.key)?.action||null,
-      note:d.memo.get(g.key)||'',decidedAt:d.dec.get(g.key)?.at||null
-    }));
-    return {format:'SlopKO/3',version:engine.VERSION,exportedAt:new Date().toISOString(),
-      document:{id:d.id,kind:d.kind,language:d.lang,offsets:'UTF-16, NFC, zero-based, end exclusive',characters:Array.from(d.s).length,sentences:d.A.sentences.length,flaggedSentences:d.A.candidates.length,passages:d.groups.length,decisions:d.dec.size},entries:rows}
+  async function exportData(d){
+    const entry=async(x,g)=>({passageId:x.dec?.pid||x.past?.pid||null,textHash:await sha(x.text),prevHash:x.prev?await sha(x.prev):null,nextHash:x.next?await sha(x.next):null,
+      sentences:g?g.rows.map(r=>r.i+1):null,from:g?g.rows[0].start:null,to:g?g.rows[g.rows.length-1].end:null,
+      text:x.text,prev:x.prev,next:x.next,samePassages:x.same&&{index:x.nth,context:x.same},type:x.type,reasons:g?g.reasons.map(r=>({rule:r.rule,match:r.t,count:r.n||undefined})):undefined,
+      decision:x.dec?.action||null,scope:x.dec?.scope||null,reasonTag:x.dec?.tag||null,seen:x.dec?.seen||null,note:x.note,decidedAt:x.dec?.at||null,history:x.dec?.log||x.past?.log||[],unplaced:x.why||undefined});
+    const live=d.groups.filter(g=>touched(d,g));
+    return {format:'SlopKO/4',version:engine.VERSION,exportedAt:new Date().toISOString(),
+      document:{id:d.id,textHash:await sha(d.s),previousTextHash:d.parent||null,hash:'SHA-256 of UTF-8, NFC, LF',kind:d.kind,language:d.lang,offsets:'UTF-16, NFC, LF, zero-based, end exclusive',characters:Array.from(d.s).length,sentences:d.A.sentences.length,flaggedSentences:d.A.candidates.length,passages:d.groups.length,decisions:d.dec.size},
+      entries:[...await Promise.all(live.map(g=>entry(toRecord(d,g),g))),...await Promise.all(d.orphans.map(x=>entry(x,null)))]}
   }
-  function exportModal(d){
-    const json=JSON.stringify(exportData(d),null,2);
+  // 깨진 항목은 건너뛰고 몇 건인지 센다. 하나 때문에 파일 전체를 버리지 않는다.
+  function importRecords(json){
+    const v=JSON.parse(json);
+    if(!/^SlopKO\/[34]$/.test(v?.format)||!Array.isArray(v.entries))throw Error();
+    const str=x=>typeof x==='string'?x:'',recs=[];
+    v.entries.slice(0,5000).forEach(e=>{
+      if(!e||!str(e.text))return;
+      const log=(Array.isArray(e.history)?e.history:[]).filter(h=>h&&(actions.includes(h.action)||h.action==='clear')).map(h=>({action:h.action,at:str(h.at)}));
+      const ok=actions.includes(e.decision),note=str(e.note).slice(0,500),at=str(e.decidedAt);
+      if(ok&&log[log.length-1]?.action!==e.decision)log.push({action:e.decision,at});
+      const past=!ok&&e.decision==null&&log.length&&str(e.passageId)?{pid:e.passageId,log}:undefined;
+      if(!ok&&!note&&!past)return;
+      const c=e.samePassages?.context,same=Array.isArray(c)&&c.length>1&&c.every(p=>Array.isArray(p)&&p.length===2)&&Number.isInteger(e.samePassages.index)&&e.samePassages.index>=0&&e.samePassages.index<c.length;
+      recs.push({text:e.text,prev:str(e.prev),next:str(e.next),same:same?c.map(p=>p.map(str)):undefined,nth:same?e.samePassages.index:undefined,why:str(e.unplaced)||undefined,type:str(e.type),note,past,
+        dec:ok?{pid:str(e.passageId)||newId(),action:e.decision,scope:scopes.includes(e.scope)?e.scope:'scene',tag:tags.includes(e.reasonTag)?e.reasonTag:null,seen:str(e.seen)||'text',at,log}:null});
+    });
+    return {recs,skipped:v.entries.length-recs.length,doc:{id:str(v.document?.id),hash:str(v.document?.textHash),parent:str(v.document?.previousTextHash)}}
+  }
+  async function exportModal(d){
+    const json=JSON.stringify(await exportData(d),null,2);
     openDialog('export',t('판단 기록 저장','Export your decisions'),
       '<p>'+t('선택한 문장과 메모가 JSON 파일에 포함됩니다. 이 파일을 공유하면 해당 원문도 함께 전달됩니다.','The JSON file includes reviewed passages and notes. Anyone you share it with can read those excerpts.')+'</p><textarea spellcheck="false" id="json" class="json" aria-label="JSON" readonly></textarea><div class="dialog-actions">'+button('saveJson',t('JSON 내려받기','Download JSON'),'download','btn main compact')+button('copyJson',t('JSON 복사','Copy JSON'),'copy','btn compact')+'</div><div class="copy-status" role="status"></div>');
     $('#json').value=json;
@@ -301,8 +457,8 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       const excerpt=full.length>90?full.slice(0,87)+'…':full;
       const note=d.memo.get(g.key);
       return '<button data-entry="'+id+'" class="log-entry"><span class="entry-top"><span>'+(i+1)+' · '+esc(ruleNames()[g.type])+'</span><b>'+esc(rec?actionName(rec.action):t('미검토','Pending'))+'</b></span><span lang="'+d.lang+'">'+esc(excerpt)+'</span>'+(note?'<span class="log-note">'+icon('pencil')+esc(note)+'</span>':'')+'</button>'
-    }).join('');
-    openDialog('history',t('판단 기록','Review log'),'<p>'+t('한 항목을 선택하면 원문에서 다시 검토할 수 있습니다. 이 탭을 닫거나 새로고침하면 기록이 사라집니다.','Select an entry to revisit it. Closing or refreshing this tab clears the log.')+'</p><div class="log-list">'+items+'</div>'+((d.dec.size||d.memo.size)?'<div class="dialog-actions">'+button('export',t('기록 저장','Export'),'download','btn main compact')+'</div>':''));
+    }).join('')+(d.orphans.length?'<h3>'+t('바뀌어서 못 옮긴 판단','Decisions without a place')+'</h3>'+d.orphans.map(x=>'<div class="log-entry"><span class="entry-top"><span>'+esc(ruleNames()[x.type]||'')+'</span><b>'+esc(x.dec?actionName(x.dec.action):x.note?t('메모','Note'):t('선택 취소','Cleared'))+'</b></span><span>'+esc(x.text.slice(0,90))+'</span>'+(x.note?'<span class="log-note">'+esc(x.note)+'</span>':'')+'</div>').join(''):'');
+    openDialog('history',t('판단 기록','Review log'),'<p>'+t('한 항목을 선택하면 원문에서 다시 검토할 수 있습니다. 이 탭을 닫으면 기록이 사라집니다.','Select an entry to revisit it. Closing this tab clears the log.')+'</p><div class="log-list">'+items+'</div>'+((d.dec.size||d.memo.size||d.orphans.length)?'<div class="dialog-actions">'+button('export',t('기록 저장','Export'),'download','btn main compact')+'</div>':''));
     $('#modalContent').onclick=e=>{
       const entry=e.target.closest('[data-entry]');
       if(entry){$('#modal').close();pick(+entry.dataset.entry);if(window.innerWidth<=790)go('#demo')}
@@ -316,7 +472,7 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       case 'edit':rememberScroll();stat.edit=true;stat.input=d.raw;stat.check=d.mode;render();$('#draft').focus({preventScroll:true});break;
       case 'clone':
         if(stat.input||stat.mine){
-          openDialog('confirm',t('예문을 복사할까요?','Edit a copy?'),'<p>'+t('지금 작성 중인 원고 대신 예문으로 새 검사를 엽니다. 이전 원고와 판단은 ‘이전 원고 복원’으로 한 번 돌릴 수 있습니다.','This replaces the active draft with an editable copy of the sample. You can restore the previous draft once.')+'</p><div class="dialog-actions">'+button('yes',t('복사해서 편집','Edit a copy'),'copy','btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
+          openDialog('confirm',t('예문을 복사할까요?','Edit a copy?'),'<p>'+t('지금 작성 중인 원고 대신 예문으로 새 검사를 엽니다. 이전 원고와 판단은 ‘이전 원고 복원’으로 한 번 돌릴 수 있습니다.','This replaces the active draft with an editable copy of the sample. You can restore the previous draft and its decisions once.')+'</p><div class="dialog-actions">'+button('yes',t('복사해서 편집','Edit a copy'),'copy','btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
           $('[data-do="yes"]').onclick=()=>{$('#modal').close();loadInput(d.raw)};
           $('[data-do="no"]').onclick=()=>$('#modal').close();
         }else loadInput(d.raw);
@@ -326,22 +482,30 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
         announce(d.conceal?t('선택한 대목을 가렸습니다.','Selection hidden.'):t('원문으로 돌아왔습니다.','Passage restored.'));break;
       case 'check':checkInput();break;
       case 'file':$('#openTxt').click();break;
-      case 'cancel':stat.edit=false;stat.input=d.raw;stat.check=d.mode;render();break;
+      case 'loadLog':$('#openLog').click();break;
+      case 'compare':rememberScroll();d.compare=!d.compare;d.conceal=false;render({reveal:true,focus:'[data-do="compare"]'});break;
+      case 'cancel':{
+        const back=()=>{stat.edit=false;stat.input=d.raw;stat.check=d.mode;render()};
+        if(stat.input===d.raw){back();break}
+        openDialog('confirm',t('고친 내용을 버릴까요?','Discard your edits?'),'<p>'+t('검사 결과로 돌아가면 방금 고친 글은 사라집니다.','Going back discards the edits you just made.')+'</p><div class="dialog-actions">'+button('yes',t('버리고 돌아가기','Discard'),null,'btn main compact')+button('no',t('계속 편집','Keep editing'),null,'btn compact')+'</div>');
+        $('[data-do="yes"]').onclick=()=>{$('#modal').close();back()};
+        $('[data-do="no"]').onclick=()=>$('#modal').close();
+        break}
       case 'clear':{
-        const wipe=()=>{setUndo();stat.mine=null;stat.input='';stat.edit=true;render();$('#draft').focus({preventScroll:true})};
-        const dn=stat.mine?stat.mine.dec.size:0,mn=stat.mine?stat.mine.memo.size:0;
+        const wipe=()=>{setUndo();stat.mine=stat.prior=stat.pending=null;stat.input='';stat.edit=true;render();$('#draft').focus({preventScroll:true})};
+        const cur=stat.mine||stat.prior,dn=cur?cur.dec.size+cur.orphans.filter(x=>x.dec).length:0,mn=cur?cur.memo.size:0;
         if(!dn&&!mn){wipe();break}
         openDialog('confirm',t('원고를 지울까요?','Clear this draft?'),'<p>'+t('원고와 함께 이 원고의 판단 '+dn+'건, 메모 '+mn+'건도 화면에서 지워집니다. ‘이전 원고 복원’으로 한 번 되돌릴 수 있습니다. 판단 기록을 남기려면 먼저 ‘기록 저장’으로 내려받으세요.','Clearing the text also clears '+dn+' decision(s) and '+mn+' note(s) for it. You can restore the previous draft once. Export your decisions first if you want to keep them.')+'</p><div class="dialog-actions">'+button('yes',t('원고 지우기','Clear text'),null,'btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
         $('[data-do="yes"]').onclick=()=>{$('#modal').close();wipe()};
         $('[data-do="no"]').onclick=()=>$('#modal').close();
         break}
       case 'clearLog':
-        openDialog('confirm',t('판단 기록을 지울까요?','Clear your decisions?'),'<p>'+t('이 원고의 판단 '+d.dec.size+'건과 메모 '+d.memo.size+'건을 지웁니다. 원고는 그대로 둡니다. 지운 기록은 되돌릴 수 없으니 필요하면 먼저 ‘기록 저장’으로 내려받으세요.','This clears '+d.dec.size+' decision(s) and '+d.memo.size+' note(s). Your text stays. This cannot be undone, so export first if you need them.')+'</p><div class="dialog-actions">'+button('yes',t('판단 기록 지우기','Clear decisions'),null,'btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
-        $('[data-do="yes"]').onclick=()=>{$('#modal').close();d.dec.clear();d.memo.clear();d.history=[];d.done=false;d.conceal=false;d.cursor=d.order[0]??-1;render();announce(t('판단 기록을 지웠습니다. 원고는 그대로입니다.','Decisions cleared. Your text is unchanged.'))};
+        openDialog('confirm',t('판단 기록을 지울까요?','Clear your decisions?'),'<p>'+t('이 원고의 판단 '+d.dec.size+'건과 메모 '+d.memo.size+'건'+(d.orphans.length?', 바뀌어서 못 옮긴 기록 '+d.orphans.length+'건':'')+'을 지웁니다. 원고는 그대로 둡니다. 지운 기록은 되돌릴 수 없으니 필요하면 먼저 ‘기록 저장’으로 내려받으세요.','This clears '+d.dec.size+' decision(s), '+d.memo.size+' note(s)'+(d.orphans.length?' and '+d.orphans.length+' record(s) without a place':'')+'. Your text stays. This cannot be undone, so export first if you need them.')+'</p><div class="dialog-actions">'+button('yes',t('판단 기록 지우기','Clear decisions'),null,'btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
+        $('[data-do="yes"]').onclick=()=>{$('#modal').close();const old=stat.undo?.mine;[d,...(old&&old.id===d.id?[old]:[])].forEach(x=>{x.dec.clear();x.memo.clear();x.past.clear();x.orphans=[];x.history=[]});d.done=false;d.conceal=false;d.cursor=d.order[0]??-1;render();announce(t('판단 기록을 지웠습니다. 원고는 그대로입니다.','Decisions cleared. Your text is unchanged.'))};
         $('[data-do="no"]').onclick=()=>$('#modal').close();
         break;
       case 'undoInput':
-        if(stat.undo){let previous=stat.undo;setUndo();if(!stat.undo.input&&!stat.undo.mine)stat.undo=null;Object.assign(stat,previous);if(!stat.input&&!stat.mine)stat.undo=null;render();announce(t('원고를 복원했습니다.','Draft restored.'))}
+        if(stat.undo){let previous=stat.undo;setUndo();if(!stat.undo.input&&!stat.undo.mine)stat.undo=null;Object.assign(stat,previous,{pending:null});if(!stat.input&&!stat.mine)stat.undo=null;render();announce(t('원고를 복원했습니다.','Draft restored.'))}
         break;
       case 'restart':stat.cache.delete(d.kind+'/'+d.lang);render();break;
       case 'history':showLog(d);break;
@@ -351,17 +515,19 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       case 'undo':{
         const item=d.history.pop();if(!item)break;
         const g=d.groups[item.i];if(item.prev)d.dec.set(g.key,item.prev);else d.dec.delete(g.key);
+        if(item.past)d.past.set(g.key,item.past);else d.past.delete(g.key);
         pick(item.i);announce(t('직전 판단을 되돌렸습니다.','Last decision undone.'));break
       }
     }
   }
   host.addEventListener('click',e=>{
-    const b=e.target.closest('[data-do],[data-pick],[data-choose]');
+    const b=e.target.closest('[data-do],[data-pick],[data-choose],[data-tag]');
     if(!b||b.disabled)return;
     if(b.hasAttribute('data-pick')){
       if(!b.matches('button')&&String(getSelection()).length)return;
       const isKeyboard=e.detail===0,idx=+b.dataset.pick;pick(idx);
       if(isKeyboard)host.querySelector('[data-pick="'+idx+'"]')?.focus({preventScroll:true});
+    }else if(b.dataset.tag){const d=current(),x=d.dec.get(d.groups[d.cursor].key);x.tag=x.tag===b.dataset.tag?null:b.dataset.tag;render({focus:'[data-do="next"]'})
     }else if(b.dataset.choose)decide(b.dataset.choose);
     else handleTask(b.dataset.do);
   });
@@ -371,17 +537,28 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
   });
   host.addEventListener('input',e=>{
     if(e.target.id==='draft'){
-      stat.input=e.target.value;updateInput()
+      stat.input=e.target.value;updateInput();save()
     }else if(e.target.id==='memo'){
       const d=current(),g=d.groups[d.cursor];
-      if(e.target.value.trim())d.memo.set(g.key,e.target.value);else d.memo.delete(g.key);
+      if(e.target.value.trim())d.memo.set(g.key,e.target.value);else d.memo.delete(g.key);save();
       const f=host.querySelector('.desk-bottom');if(f)f.outerHTML=bottom(d)
     }
   });
   host.addEventListener('change',async e=>{
     const field=e.target;
-    if(field.id==='checkLang'){stat.check=field.value;updateInput()}
+    if(field.id==='scope'){const d=current();d.dec.get(d.groups[d.cursor].key).scope=field.value;save()}
+    else if(field.id==='checkLang'){stat.check=field.value;updateInput()}
     else if(field.id==='sample'){rememberScroll();stat.sample=field.value;stat.sourceLang=ui();render();$('#sample').focus({preventScroll:true})}
+    else if(field.id==='openLog'&&field.files[0]){
+      const f=field.files[0];field.value='';
+      try{
+        if(f.size>5e6)throw Error();
+        const file=importRecords(await f.text());
+        if(!file.recs.length)throw Error();
+        stat.pending=file;save();
+        if(stat.input.trim())checkInput();else toast(t('기록 '+file.recs.length+'건을 읽었습니다. 같은 원고를 붙여 넣고 검사하면 제자리에 붙습니다.',file.recs.length+' record(s) loaded. Paste the same draft and check it.'))
+      }catch{toast(t('SlopKO에서 저장한 JSON만 불러올 수 있습니다.','Only JSON saved from SlopKO can be imported.'))}
+    }
     else if(field.id==='openTxt'&&field.files[0]){
       const f=field.files[0];field.value='';
       if(!/\.(txt|md)$/i.test(f.name)||f.size>500000){toast(t('500KB 이하의 UTF-8 TXT 또는 MD 파일을 골라 주세요.','Choose a UTF-8 TXT or MD file up to 500 KB.'));return}
@@ -408,7 +585,7 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     if(!d||stat.mode==='mine'&&stat.edit)return [];
     return d.groups.filter(g=>d.dec.has(g.key)).map(g=>({kind:g.type,label:ruleNames()[g.type],action:actionName(d.dec.get(g.key).action),kept:d.dec.get(g.key).action==='keep'}));
   }
-  render();
+  restore();render();
   return {onLanguage,mode,profile,ruleNames};
 };
 

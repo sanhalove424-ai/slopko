@@ -1,7 +1,8 @@
 'use strict';
 // Browser test for the local checker page (checker/index.html opened as a local file).
 // Flow: type a synthetic draft -> switch to a sample -> come back to my draft ->
-// clear the draft / clear the decisions -> export the decision log.
+// clear the draft / clear the decisions -> export the decision log ->
+// reload the tab -> revise the draft -> import the log into a new tab.
 //
 // Needs Playwright:  npm install  &&  npx playwright install chromium
 // Or use an installed Chrome:  CHROME_PATH=/path/to/chrome node tests/ui.e2e.cjs
@@ -49,7 +50,11 @@ const check = (name, ok, detail = '') => {
     await page.click('[data-do="check"]');
     await page.waitForSelector('.review-header');
     check('1 입력 후 검사', (await page.locator('.review-header b').textContent()).trim() === '1 / 5');
+    // "Keep" stays on the passage so the writer can add a reason; the others move on.
     await page.click('[data-choose="keep"]');
+    await page.click('[data-tag="repeat"]');
+    check('1a 유지를 고르면 그 자리에 머물며 이유 태그를 받음', (await page.locator('[data-tag="repeat"]').getAttribute('aria-pressed')) === 'true' && (await page.locator('.review-header b').textContent()).trim() === '1 / 5');
+    await page.click('[data-do="next"]');
     await page.click('details.memo summary');
     await page.fill('#memo', '합성 메모: 일부러 남긴 대조');
     await page.click('[data-choose="revise"]');
@@ -106,6 +111,8 @@ const check = (name, ok, detail = '') => {
 
     // 6. Export the decision log
     await page.click('[data-choose="keep"]');
+    await page.click('[data-tag="voice"]');
+    await page.click('[data-do="next"]');
     await page.click('details.memo summary');
     await page.fill('#memo', '합성 메모: 대조 다음 해설');
     await page.click('[data-choose="revise"]');
@@ -118,9 +125,45 @@ const check = (name, ok, detail = '') => {
     await download.saveAs(file);
     const json = JSON.parse(fs.readFileSync(file, 'utf8'));
     const textsFromDraft = json.entries.every((e) => draft.normalize('NFC').includes(e.text));
-    check('6b JSON 파일 저장', json.format === 'SlopKO/3' && json.version === '0.1.0' && json.entries.length === 2 && textsFromDraft && json.entries.some((e) => e.note),
+    check('6b JSON 파일 저장', json.format === 'SlopKO/4' && json.version === '0.1.1' && json.entries.length === 2 && textsFromDraft && json.entries.some((e) => e.note) && json.entries.some((e) => e.reasonTag === 'voice' && e.scope === 'scene'),
       download.suggestedFilename() + ' · 항목 ' + json.entries.length + ' · 선택한 원문 포함 ' + textsFromDraft);
     await page.click('#closeModal');
+
+    // 6c-6h. Side by side, reload, revision, discarded edits, import (0.1.1)
+    await page.click('[data-do="compare"]');
+    const panes = await page.locator('.panes .pane-text').allTextContents();
+    check('6c 나란히 비교: 가린 판이 원본보다 짧음', panes.length === 2 && panes[1].length < panes[0].length, panes.map((p) => p.length).join(' / '));
+    await page.click('[data-do="compare"]');
+    const before = await count();
+    await page.reload();
+    await page.waitForSelector('#workspace .desk');
+    await mine();
+    await page.waitForSelector('.source-name');
+    check('6d 새로고침 뒤에도 원고와 판단 유지', (await count()) === before, before + ' → ' + (await count()));
+    await page.click('[data-do="edit"]');
+    await page.fill('#draft', draft + '\n\n새로 덧붙인 문단이다.');
+    await page.click('[data-do="cancel"]');
+    check('6e 고치던 글을 버리기 전에 확인', /버릴까요/.test(await page.locator('#modalTitle').textContent()));
+    await page.click('#modal [data-do="no"]');
+    await page.click('[data-do="check"]');
+    await page.waitForSelector('.source-name');
+    check('6f 고친 원고를 다시 검사해도 판단 유지', (await count()) === before, before + ' → ' + (await count()));
+
+    const old = path.join(path.dirname(file), 'slopko-3.json');
+    fs.writeFileSync(old, JSON.stringify({ format: 'SlopKO/3', version: '0.1.0', document: {}, entries: json.entries.map((e) => ({ text: e.text, type: e.type, decision: e.decision, note: e.note, decidedAt: e.decidedAt })) }));
+    for (const [name, log] of [['6g 저장한 기록 불러오기 (SlopKO/4)', file], ['6h 0.1.0 기록 불러오기 (SlopKO/3)', old]]) {
+      const other = await context.newPage();
+      other.on('pageerror', (e) => errors.push(String(e)));
+      await other.goto(url);
+      await other.click('.modes [data-mode="mine"]');
+      await other.fill('#draft', draft);
+      await other.setInputFiles('#openLog', log);
+      if (await other.locator('#draft').count()) await other.click('[data-do="check"]', { timeout: 3000 }).catch(() => {});
+      await other.waitForSelector('.desk-bottom .count');
+      const n = await other.waitForFunction((want) => document.querySelector('.desk-bottom .count')?.textContent === want, before, { timeout: 5000 }).then(() => true, () => false);
+      check(name, n, await other.locator('.desk-bottom .count').textContent());
+      await other.close();
+    }
 
     // 7. Language switch and rules dialog still work
     await page.click('#lang');

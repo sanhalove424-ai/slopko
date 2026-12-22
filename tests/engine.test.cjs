@@ -62,6 +62,26 @@ test('experimental cues skip sentences that open with dialogue marks', () => {
   assert.equal(G.filter((g) => g.type === 'X' || g.type === 'XT').length, 0);
 });
 
+test('experimental cues also skip later sentences inside one quotation', () => {
+  const inside = run('“배를 묶어 둬라. 그는 단순히 배를 지키는 사람이 아니었다.”', 'ko');
+  assert.equal(inside.A.sentences.length, 2);
+  assert.equal(inside.G.filter((g) => g.type === 'X' || g.type === 'XT').length, 0);
+  const outside = run('“배를 묶어 둬라.” 그는 단순히 배를 지키는 사람이 아니었다.', 'ko');
+  assert.equal(outside.G.filter((g) => g.type === 'X' || g.type === 'XT').length, 1);
+});
+
+test('an unclosed quotation does not run past its paragraph', () => {
+  const { G } = run('“배를 묶어 둬라.\n그는 단순히 배를 지키는 사람이 아니었다.', 'ko');
+  assert.equal(G.filter((g) => g.type === 'X' || g.type === 'XT').length, 1);
+});
+
+test('an ellipsis inside a line is a pause unless a finished predicate comes first', () => {
+  const texts = (t) => E.splitSentences(t).map((s) => s.text);
+  assert.deepEqual(texts('그게…… 배가 먼저 떠났어.'), ['그게…… 배가 먼저 떠났어.']);
+  assert.deepEqual(texts('모르겠다…… 그는 노를 놓았다.'), ['모르겠다……', '그는 노를 놓았다.']);
+  assert.deepEqual(texts('He waited... then left.'), ['He waited... then left.']);
+});
+
 test('language detection', () => {
   assert.equal(E.detectLang('강물이 뱃전을 두드렸다.'), 'ko');
   assert.equal(E.detectLang('The current knocked against the hull.'), 'en');
@@ -69,5 +89,5 @@ test('language detection', () => {
 });
 
 test('engine reports the release version', () => {
-  assert.equal(E.VERSION, '0.1.0');
+  assert.equal(E.VERSION, '0.1.1');
 });

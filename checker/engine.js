@@ -1,6 +1,6 @@
 (function(root){
 'use strict';
-var VERSION='0.1.0';
+var VERSION='0.1.1';
 var TERM='.!?。…！？';
 var CLOSE='"\'”’」』)]›»';
 var ABBR=new Set(['mr','mrs','ms','dr','prof','sr','jr','st','mt','vs','etc','e.g','i.e','u.s','u.k','no','fig','inc','ltd','co','capt','gen','lt','col','sgt','rev','approx','dept','est','ave','p.m','a.m']);
@@ -18,6 +18,14 @@ var RX={
   en:PHRASES.en.map(function(p){return new RegExp('(?<![\\p{L}\\p{N}_])(?:'+p.replace(/ /g,'\\s+')+')(?![\\p{L}\\p{N}_])','giu')})
 };
 
+// A bare ellipsis inside a line is a pause, not an ending ("그게…… 사실은 말이야").
+// It ends a sentence only after a finished Korean predicate ("모르겠다…… 그는").
+// In Latin text it stays a pause when the next word is lower case.
+function isPause(before,run,after){
+  if(!/^(?:…+|\.{2,})$/.test(run)||!/^[^\S\n]+\S/.test(after))return false;
+  if(/[A-Za-z]$/.test(before))return /^\s+["“‘']?[a-z]/.test(after);
+  return !/(?:[가-힣](?:어|아|해|세|예|에|네|지|까|나|군)요|[가-힣]죠|[가-힣]다)$/.test(before)||/(?:보|마)다$/.test(before);
+}
 function splitSentences(text){
   var out=[],start=0,n=text.length;
   function push(s,e){while(s<e&&/\s/.test(text[s]))s++;while(e>s&&/\s/.test(text[e-1]))e--;if(e>s)out.push({start:s,end:e,text:text.slice(s,e)})}
@@ -32,11 +40,28 @@ function splitSentences(text){
     }
     var j=i+1;
     while(j<n&&TERM.indexOf(text[j])>=0)j++;
+    if(isPause(text.slice(start,i),text.slice(i,j),text.slice(j,j+40))){i=j-1;continue}
     while(j<n&&CLOSE.indexOf(text[j])>=0)j++;
     if(j>=n||/\s/.test(text[j])||c==='。'){push(start,j);start=j;i=j-1}
   }
   push(start,n);
   return out;
+}
+// Mark sentences that begin inside dialogue, including the second and later
+// sentences of one quotation. A quote never runs past its paragraph.
+function markSpeech(text,S){
+  var OPEN='“「『',SHUT='”」』',depth=0,straight=false,at=0;
+  S.forEach(function(s){
+    for(;at<s.start;at++)step(text[at]);
+    s.speech=depth>0||straight||OPEN.indexOf(text[s.start])>=0||text[s.start]==='"';
+    for(;at<s.end;at++)step(text[at]);
+  });
+  function step(c){
+    if(c==='\n'){depth=0;straight=false}
+    else if(c==='"')straight=!straight;
+    else if(OPEN.indexOf(c)>=0)depth++;
+    else if(SHUT.indexOf(c)>=0&&depth)depth--;
+  }
 }
 function words(s){var r=[],m;WORD.lastIndex=0;while((m=WORD.exec(s.text)))r.push({w:m[0],s:s.start+m.index,e:s.start+m.index+m[0].length});return r}
 function detectLang(text){
@@ -48,6 +73,7 @@ function analyze(text,lang){
   lang=lang==='en'?'en':'ko';
   var norm=lang==='en'?function(w){return w.toLowerCase().replace(/’/g,"'")}:function(w){return w};
   var S=splitSentences(text).map(function(s,i){return{i:i,start:s.start,end:s.end,text:s.text,words:words(s),marks:[],reasons:[]}});
+  markSpeech(text,S);
   function mark(si,a,b,rule){S[si].marks.push({start:a,end:b,rule:rule})}
   function why(si,rule,t,extra){var R=S[si].reasons;var k=rule+'|'+norm(t);var set=S[si]._reasonSet||(S[si]._reasonSet=new Set());if(set.has(k))return;set.add(k);R.push({k:k,rule:rule,t:t,n:extra||0})}
   var src=lang==='en'?text.replace(/[’‘]/g,"'"):text;
@@ -120,7 +146,7 @@ function analyze(text,lang){
   S.forEach(function(s){
     var seg=src.slice(s.start,s.end);
     // Dialogue is not used as evidence for the new narrative cues.
-    if(/^[“「『"]/.test(seg))return;
+    if(s.speech)return;
     cues.forEach(function(pair){
       var re=pair[1],m;re.lastIndex=0;
       while((m=re.exec(seg))){
