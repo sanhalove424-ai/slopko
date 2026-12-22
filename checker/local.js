@@ -41,7 +41,7 @@
     const rows=[
       ['P','KO · EN',t('목록에 등록한 표현과 일치합니다. 한국어 '+engine.PHRASES.ko.length+'개, 영어 '+engine.PHRASES.en.length+'개 패턴을 씁니다.','Matches a listed phrase. '+engine.PHRASES.ko.length+' Korean and '+engine.PHRASES.en.length+' English patterns.')],
       ['O','KO · EN',t('연속한 두 문장이 같은 어절로 시작합니다. 한국어는 첫 어절 두 글자 이상, 영어는 관사와 일부 대명사를 뺀 네 글자 이상입니다. 두 어절 이상이 같으면 길이와 무관합니다.','Consecutive sentences share their first word (Korean 2+ characters, English 4+ excluding articles and common pronouns) or their first two words.')],
-      ['E','KO',t('이웃한 문장의 마지막 어절에서 끝 세 글자가 같습니다. 어미 분석은 하지 않습니다.','The final three characters of the last word match across adjacent sentences. No morphology is inferred.')],
+      ['E','KO',t('이웃한 문장의 마지막 어절에서 끝 세 글자가 같습니다. ‘-습니다·-ㅂ니까’는 끝 다섯 글자까지 견줍니다. 어미 분석은 하지 않습니다.','The final three characters of the last word match across adjacent sentences (five for polite -습니다 endings). No morphology is inferred.')],
       ['R','KO · EN',t('한 문장에서 두 어절 이상, 합계 네 글자 이상인 구절이 겹치지 않고 반복됩니다. 영어 기능어만 이어진 구절 등은 제외합니다.','A non-overlapping phrase of at least two words and four characters repeats within a sentence. Some short or function-word-only matches are excluded.')],
       ['D','KO',t('여덟 문장 이내에 ‘없다·없었다’ 종결이나 부정 표현이 각각 세 번 이상, 또는 문두의 ‘그리고·다만’이 두 번 이상 나옵니다.','Within eight sentences, three negative endings or contrasts, or two “and / however” openings recur.')],
       ['X','KO · EN',t('‘단순한 … 아니었다’, ‘…가 아니라’, “not just”와 같은 대조를 표시합니다.','Flags forms like “not just” or “it wasn’t simply.”')],
@@ -54,7 +54,7 @@
       '<p>'+t('한국어 9종과 영어 5종의 정규식 규칙을 이 브라우저 탭에서 실행합니다. 옆 문장과 반복되거나 대조 다음에 해설이 이어지면 한 대목으로 묶습니다.','Nine Korean and five English regex rules run in this browser tab. Linked repetitions and explanation pairs are grouped for review.')+'</p>'+
       '<div class="rule-list"><h3>'+t('기존 표현·반복 규칙','Phrase and repetition rules')+'</h3>'+table+'</div>'+
       '<details class="patterns"><summary>'+t('상투 표현 목록 열기','Show phrase patterns')+'</summary>'+['ko','en'].map(k=>'<h4>'+k.toUpperCase()+'</h4><code>'+esc(engine.PHRASES[k].join(' · '))+'</code>').join('')+'</details>'+
-      '<p class="fine">'+t('표시한 말이 틀렸는지, 글을 AI가 썼는지, 장면이 설정에 맞는지, 글이 좋은지는 판정하지 않습니다. 문장 부호와 줄바꿈으로 문장을 나누며, 대사나 약어·혼합 언어에서 잘못 나눌 수 있습니다. 실험 규칙은 따옴표로 시작하는 문장을 건너뜁니다.','Flags do not prove a defect, AI authorship, a continuity error or the quality of a text. Punctuation and line breaks approximate sentences. Dialogue, abbreviations and mixed languages may confuse the rules. The experimental cues skip sentences beginning with common opening dialogue marks.')+'</p>')
+      '<p class="fine">'+t('표시한 말이 틀렸는지, 글을 AI가 썼는지, 장면이 설정에 맞는지, 글이 좋은지는 판정하지 않습니다. 문장 부호와 줄바꿈으로 문장을 나누며, 대사나 약어·혼합 언어에서 잘못 나눌 수 있습니다. 실험 규칙은 따옴표로 시작하는 문장과 아직 닫히지 않은 따옴표 안의 문장을 건너뜁니다.','Flags do not prove a defect, AI authorship, a continuity error or the quality of a text. Punctuation and line breaks approximate sentences. Dialogue, abbreviations and mixed languages may confuse the rules. The experimental cues skip sentences that begin with, or are still inside, common dialogue marks.')+'</p>')
   }
   document.addEventListener('click',e=>{
     const btn=e.target.closest('[data-dialog]');if(btn&&btn.dataset.dialog==='rules')rules()

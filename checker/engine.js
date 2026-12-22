@@ -18,6 +18,21 @@ var RX={
   en:PHRASES.en.map(function(p){return new RegExp('(?<![\\p{L}\\p{N}_])(?:'+p.replace(/ /g,'\\s+')+')(?![\\p{L}\\p{N}_])','giu')})
 };
 
+// "나는… 나는 몰랐다", "He... he left": an ellipsis after a particle or before a
+// lowercase word is a pause inside the sentence, not its end.
+function hesitates(text,start,i,j){
+  if(!/^(?:…+|\.{2,})$/.test(text.slice(i,j)))return false;
+  var next=text.slice(j,j+3).match(/^[ \t]+(\S)/);
+  if(!next)return false;
+  if(/[a-z]/.test(next[1]))return true;
+  return /[가-힣][은는을를의]$/.test(text.slice(Math.max(start,i-2),i));
+}
+// 합쇼체 (-습니다, -ㅂ니까) is a speech level. Compare the stem as well, or every
+// polite sentence matches its neighbour.
+function endingOf(w){
+  var t=w.slice(-3),c=t.charCodeAt(0)-0xAC00;
+  return /(?:니다|니까)$/.test(t)&&c>=0&&c<11172&&c%28===17?w.slice(-5):t;
+}
 function splitSentences(text){
   var out=[],start=0,n=text.length;
   function push(s,e){while(s<e&&/\s/.test(text[s]))s++;while(e>s&&/\s/.test(text[e-1]))e--;if(e>s)out.push({start:s,end:e,text:text.slice(s,e)})}
@@ -28,10 +43,11 @@ function splitSentences(text){
     if(c==='.'){
       if(i+1<n&&/[A-Za-z0-9]/.test(text[i-1]||'')&&/[A-Za-z0-9]/.test(text[i+1]))continue;
       var m=text.slice(Math.max(start,i-22),i).match(/([A-Za-z][A-Za-z.]*)$/);
-      if(m&&(ABBR.has(m[1].toLowerCase())||/^[A-Z]$/.test(m[1])))continue;
+      if(m&&(ABBR.has(m[1].toLowerCase())||/^[A-Z]$/.test(m[1]))&&!(/^no$/i.test(m[1])&&!/^\s*\d/.test(text.slice(i+1,i+4))))continue;
     }
     var j=i+1;
     while(j<n&&TERM.indexOf(text[j])>=0)j++;
+    if(hesitates(text,start,i,j)){i=j-1;continue}
     while(j<n&&CLOSE.indexOf(text[j])>=0)j++;
     if(j>=n||/\s/.test(text[j])||c==='。'){push(start,j);start=j;i=j-1}
   }
@@ -80,9 +96,9 @@ function analyze(text,lang){
   if(lang==='ko')for(k=1;k<S.length;k++){
     var a=S[k-1].words[S[k-1].words.length-1],b=S[k].words[S[k].words.length-1];
     if(!a||!b||a.w.length<3||b.w.length<3)continue;
-    if(a.w.slice(-3)!==b.w.slice(-3))continue;
-    var tail=b.w.slice(-3);
-    mark(k-1,a.e-3,a.e,'E');mark(k,b.e-3,b.e,'E');why(k-1,'E',tail);why(k,'E',tail);
+    var tail=endingOf(b.w);
+    if(endingOf(a.w)!==tail)continue;
+    mark(k-1,a.e-tail.length,a.e,'E');mark(k,b.e-tail.length,b.e,'E');why(k-1,'E',tail);why(k,'E',tail);
   }
   // R. Index two-word starts. Use bounded extensions to avoid scanning every
   // pair when someone pastes a whole chapter without punctuation.
@@ -109,18 +125,24 @@ function analyze(text,lang){
   // Experimental surface cues. These expressions locate questions, never infer
   // a character's intention, the author's identity or the merit of a passage.
   var cues=lang==='ko'?[
-    ['X',/(?:단순(?:한|히)|그저|고작|비단)\s*[^.!?。…\n]{1,32}?아니(?:었(?:다|고|지|으나)|라|다|고|야|지만)|[가-힣]{1,15}(?:이|가|만이|뿐만이)\s+아니라(?=\s|,|$)/gu],
-    ['T',/(?:[가-힣]{1,15}[을를]\s*의미(?:했(?:다|고|으|지)|하(?:는|고|며)|한다)|(?:무언의|분명한|명백한|확실한|강력한|상징적인|또\s*다른)\s+[^.!?。…\n]{0,16}?(?:증거|표현|상징|신호|징표)(?:이었|였|이|라|인)|(?:라는|다는|이란)\s*사실[을도]\s*(?:깨달|실감|알게\s*되|이해))/gu],
-    ['V',/[가-힣]{1,15}도(?:\s*[,、]\s*|\s+)[^.!?。…\n]{1,32}?도\s*(?:전혀\s*|하나\s*|조차\s*)?없(?:었)?다/gu],
-    ['G',/(?:시선|눈길|눈동자|얼굴|소매|어깨선|위아래|머리끝|발끝)[^.!?。…\n]{0,40}?(?:훑(?:어(?:보|봤|본|볼|보고|지나|가|내리)?|고|었|는|다|으며)|스쳐\s*(?:갔|지나갔)|쓸고\s*지나갔)/gu]
+    ['X',/(?<![가-힣])(?:단순(?:한|히)|그저(?=\s)|고작(?=\s|\d)|비단(?=\s)(?!\s+(?:옷|장막|이불|자락|주머니|치마|저고리|신발|끈|천|보자기|휘장|금침|두루마기|손수건|방석|장수)))\s*[^.!?。…\n]{1,32}?아니(?:었(?:다|고|지|으나)|라|다|고|야|지만)|[가-힣]{1,15}(?:이|가|만이|뿐만이)\s+아니라(?=\s|,|$)/gu],
+    ['T',/(?:[가-힣]{1,15}[을를]\s*의미(?:했(?:다|고|으|지)|하(?:는|고|며)|한다)|(?:무언의|분명한|명백한|확실한|강력한|상징적인|또\s*다른)\s+[^.!?。…\n]{0,16}?(?:증거|표현|상징|신호|징표)(?:이었|였|이?다(?![가-힣])|이(?=[자며고지기면니])|라|인)|(?:라는|다는|이란)\s*사실[을도]\s*(?:깨달|깨닫|실감|알게\s*(?:되|됐|된|될)|이해))/gu],
+    ['V',/(?<![가-힣])(?!(?:그래도|아마도|아무도|적어도|누구도|속도|정도|태도|의도|각도|온도|강도|제도|수도)\s)[가-힣]{1,14}(?<!에|에서|이라|하기|되기)도(?:\s*[,、]\s*|\s+)[^.!?。…\n]{1,32}?도\s*(?:전혀\s*|하나\s*|조차\s*)?없(?:었)?다/gu],
+    ['G',/(?:시선|눈길|눈동자|얼굴|소매|어깨선|위아래|머리끝|발끝)[^.!?。…\n]{0,40}?훑(?:어(?:보|봤|본|볼|보고|지나|가|내리)?|고|었|는|던|자|은|다|으며|더니)|(?:시선|눈길|눈동자)[^.!?。…\n]{0,40}?(?:스쳐\s*(?:갔|지나갔)|쓸고\s*지나갔)/gu]
   ]:[
     ['X',/\b(?:was(?:n't| not)|is(?:n't| not)|were(?:n't| not)|not)\s+(?:just|merely|simply|only)\b/giu],
     ['T',/\b(?:it (?:meant|signified|symbolized|revealed) that|(?:a |an |the )?(?:silent|unspoken|clear|powerful|stark|poignant|undeniable) (?:sign|expression|reminder|testament|symbol|indication|proof) (?:that|of)|(?:she|he|i|they) (?:finally |suddenly )?realized that)\b/giu]
   ];
+  var open=false,prevEnd=0;
   S.forEach(function(s){
     var seg=src.slice(s.start,s.end);
-    // Dialogue is not used as evidence for the new narrative cues.
-    if(/^[“「『"]/.test(seg))return;
+    // Dialogue is not used as evidence for the new narrative cues. A quote may
+    // run over several sentences; a line break closes one left unbalanced.
+    if(text.slice(prevEnd,s.start).indexOf('\n')>=0)open=false;
+    prevEnd=s.end;
+    var spoken=open||/^[“「『"]/.test(seg);
+    for(var q=0;q<seg.length;q++){var c=seg[q];if('“「『'.indexOf(c)>=0)open=true;else if('”」』'.indexOf(c)>=0)open=false;else if(c==='"')open=!open}
+    if(spoken)return;
     cues.forEach(function(pair){
       var re=pair[1],m;re.lastIndex=0;
       while((m=re.exec(seg))){
@@ -133,7 +155,7 @@ function analyze(text,lang){
   if(lang==='ko'&&S.length){
     var F=S.map(function(s){
       var w=s.words,last=w[w.length-1];
-      var neg=null;for(var x=0;x<w.length;x++){if(/아니(?:다|었다|라|야|었고|지만)$/.test(w[x].w)){neg=w[x];break}}
+      var neg=null;for(var x=0;x<w.length;x++){if(/아니(?:다|었다|라|야|었고|지만)$/.test(w[x].w)&&!(x&&/뿐만?$/.test(w[x-1].w))){neg=w[x];break}}
       return{none:last&&/없(?:다|었다)$/.test(last.w)?last:null,neg:neg,conj:w[0]&&/^(?:그리고|다만)$/.test(w[0].w)?w[0]:null};
     });
     [['none',3],['neg',3],['conj',2]].forEach(function(cfg){
