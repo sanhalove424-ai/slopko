@@ -153,3 +153,19 @@
 .pane-text{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:400px;font:400 1rem/1.85 var(--book);color:#dae4e5}
 .seam{display:inline-block;width:2px;height:1em;background:var(--teal);vertical-align:-.12em;margin:0 3px}
 @media(max-width:790px){.wide-only{display:none}}
+.scene-step label{display:block;margin:16px 0 6px;font-size:.98rem;font-weight:620;color:#dae4e5}
+.scene-step input,.scene-step textarea{width:100%;display:block;padding:10px 12px;font-size:1rem}
+.scene-step textarea{min-height:66px}
+.scene-step h3+.prompt{margin-top:10px}
+.scene-actions{display:flex;flex-wrap:wrap;gap:9px 12px;margin-top:18px}
+.scene-fine{margin-top:14px;font-size:.84rem;line-height:1.6;color:var(--low)}
+.scene-line{display:flex;gap:9px;align-items:baseline;width:100%;margin-bottom:13px;padding:8px 11px;text-align:left;border:1px solid var(--line2);border-radius:7px;font-size:.88rem;line-height:1.5}
+.scene-line b{flex:none;color:var(--teal);font-weight:640}
+.scene-line span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scene-line:hover{border-color:var(--teal)}
+.zero .off-note{font-size:.88rem;color:var(--low);margin:-8px 0 20px}
+.zero .off-note .plain{display:inline-flex;min-height:0;margin-left:6px;text-decoration:underline}
+#modal .rule-picks label{display:flex;gap:11px;align-items:flex-start;margin:0;padding:11px 0;cursor:pointer}
+#modal .rule-picks input{width:20px;min-width:0;height:20px;min-height:0;margin:2px 0 0;padding:0;flex:none;accent-color:var(--teal)}
+.rule-picks b,.rule-picks small{display:block}
+.rule-picks small{margin-top:3px;color:var(--low);font-size:.86rem;line-height:1.5}

@@ -20,6 +20,12 @@ const check = (name, ok, detail = '') => {
   results.push({ name, ok: !!ok, detail });
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' — ' + detail : ''));
 };
+// Checking my own draft asks about the character first; this flow is about the flags, so it skips that step.
+const skipScene = async (p) => {
+  await p.waitForTimeout(150);
+  const skip = p.locator('[data-do="sceneSkip"]');
+  if (await skip.count()) await skip.click();
+};
 
 (async () => {
   const browser = await chromium.launch({
@@ -48,6 +54,7 @@ const check = (name, ok, detail = '') => {
     await mine();
     await page.fill('#draft', draft);
     await page.click('[data-do="check"]');
+    await skipScene(page);
     await page.waitForSelector('.review-header');
     check('1 입력 후 검사', (await page.locator('.review-header b').textContent()).trim() === '1 / 5');
     // "Keep" stays on the passage so the writer can add a reason; the others move on.
@@ -98,6 +105,7 @@ const check = (name, ok, detail = '') => {
     check('4d 이전 원고 복원으로 원고가 돌아옴', (await page.inputValue('#draft')) === draft);
     check('4e 복원 뒤 빈 원고로 되돌리는 "이전 원고 복원" 버튼이 남지 않음', (await page.locator('[data-do="undoInput"]').count()) === 0);
     await page.click('[data-do="check"]');
+    await skipScene(page);
     await page.waitForSelector('.desk-bottom');
     check('4f 복원한 원고의 판단 유지', (await count()) === '판단 2 / 5', await count());
 
@@ -125,7 +133,7 @@ const check = (name, ok, detail = '') => {
     await download.saveAs(file);
     const json = JSON.parse(fs.readFileSync(file, 'utf8'));
     const textsFromDraft = json.entries.every((e) => draft.normalize('NFC').includes(e.text));
-    check('6b JSON 파일 저장', json.format === 'SlopKO/4' && json.version === '0.1.1' && json.entries.length === 2 && textsFromDraft && json.entries.some((e) => e.note) && json.entries.some((e) => e.reasonTag === 'voice' && e.scope === 'scene'),
+    check('6b JSON 파일 저장', json.format === 'SlopKO/4' && json.version === '0.1.2' && json.entries.length === 2 && textsFromDraft && json.entries.some((e) => e.note) && json.entries.some((e) => e.reasonTag === 'voice' && e.scope === 'scene'),
       download.suggestedFilename() + ' · 항목 ' + json.entries.length + ' · 선택한 원문 포함 ' + textsFromDraft);
     await page.click('#closeModal');
 
@@ -146,6 +154,7 @@ const check = (name, ok, detail = '') => {
     check('6e 고치던 글을 버리기 전에 확인', /버릴까요/.test(await page.locator('#modalTitle').textContent()));
     await page.click('#modal [data-do="no"]');
     await page.click('[data-do="check"]');
+    await skipScene(page);
     await page.waitForSelector('.source-name');
     check('6f 고친 원고를 다시 검사해도 판단 유지', (await count()) === before, before + ' → ' + (await count()));
 
@@ -159,6 +168,7 @@ const check = (name, ok, detail = '') => {
       await other.fill('#draft', draft);
       await other.setInputFiles('#openLog', log);
       if (await other.locator('#draft').count()) await other.click('[data-do="check"]', { timeout: 3000 }).catch(() => {});
+      await skipScene(other);
       await other.waitForSelector('.desk-bottom .count');
       const n = await other.waitForFunction((want) => document.querySelector('.desk-bottom .count')?.textContent === want, before, { timeout: 5000 }).then(() => true, () => false);
       check(name, n, await other.locator('.desk-bottom .count').textContent());

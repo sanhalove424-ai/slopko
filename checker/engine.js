@@ -1,6 +1,6 @@
 (function(root){
 'use strict';
-var VERSION='0.1.1';
+var VERSION='0.1.2';
 var TERM='.!?。…！？';
 var CLOSE='"\'”’」』)]›»';
 var ABBR=new Set(['mr','mrs','ms','dr','prof','sr','jr','st','mt','vs','etc','e.g','i.e','u.s','u.k','no','fig','inc','ltd','co','capt','gen','lt','col','sgt','rev','approx','dept','est','ave','p.m','a.m']);
@@ -69,8 +69,10 @@ function detectLang(text){
   if(!h&&!l)return null;
   return h>=l*0.25?'ko':'en';
 }
-function analyze(text,lang){
-  lang=lang==='en'?'en':'ko';
+// `off` lists cues to leave out: 'E' (repeated endings), 'N' (contrasts closing on “…가 아니라”).
+var OPTIONAL=['E','N'];
+function analyze(text,lang,off){
+  lang=lang==='en'?'en':'ko';off=off||[];
   var norm=lang==='en'?function(w){return w.toLowerCase().replace(/’/g,"'")}:function(w){return w};
   var S=splitSentences(text).map(function(s,i){return{i:i,start:s.start,end:s.end,text:s.text,words:words(s),marks:[],reasons:[]}});
   markSpeech(text,S);
@@ -103,7 +105,7 @@ function analyze(text,lang){
     mark(k-1,A[0].s,A[n-1].e,'O');mark(k,B[0].s,B[n-1].e,'O');why(k-1,'O',t);why(k,'O',t);
   }
   // E: repeated sentence ending (Korean): last 3 chars of last eojeol
-  if(lang==='ko')for(k=1;k<S.length;k++){
+  if(lang==='ko'&&off.indexOf('E')<0)for(k=1;k<S.length;k++){
     var a=S[k-1].words[S[k-1].words.length-1],b=S[k].words[S[k].words.length-1];
     if(!a||!b||a.w.length<3||b.w.length<3)continue;
     if(a.w.slice(-3)!==b.w.slice(-3))continue;
@@ -150,6 +152,7 @@ function analyze(text,lang){
     cues.forEach(function(pair){
       var re=pair[1],m;re.lastIndex=0;
       while((m=re.exec(seg))){
+        if(pair[0]==='X'&&/아니라$/.test(m[0])&&off.indexOf('N')>=0)continue;
         var a=s.start+m.index,b=a+m[0].length;
         mark(s.i,a,b,pair[0]);why(s.i,pair[0],text.slice(a,b));
       }
@@ -201,6 +204,6 @@ function buildGroups(A){
   });
   return groups;
 }
-var api={buildGroups:buildGroups,VERSION:VERSION,PHRASES:PHRASES,splitSentences:splitSentences,detectLang:detectLang,analyze:analyze};
+var api={buildGroups:buildGroups,VERSION:VERSION,OPTIONAL:OPTIONAL,PHRASES:PHRASES,splitSentences:splitSentences,detectLang:detectLang,analyze:analyze};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.SlopKO=api;
 })(this);

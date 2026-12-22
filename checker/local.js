@@ -41,10 +41,10 @@
     const rows=[
       ['P','KO · EN',t('목록에 등록한 표현과 일치합니다. 한국어 '+engine.PHRASES.ko.length+'개, 영어 '+engine.PHRASES.en.length+'개 패턴을 씁니다.','Matches a listed phrase. '+engine.PHRASES.ko.length+' Korean and '+engine.PHRASES.en.length+' English patterns.')],
       ['O','KO · EN',t('연속한 두 문장이 같은 어절로 시작합니다. 한국어는 첫 어절 두 글자 이상, 영어는 관사와 일부 대명사를 뺀 네 글자 이상입니다. 두 어절 이상이 같으면 길이와 무관합니다.','Consecutive sentences share their first word (Korean 2+ characters, English 4+ excluding articles and common pronouns) or, at any length, their first two or more words.')],
-      ['E','KO',t('이웃한 문장의 마지막 어절에서 끝 세 글자가 같습니다. 어미 분석은 하지 않습니다.','The final three characters of the last word match across adjacent sentences. No morphology is inferred.')],
+      ['E','KO',t('이웃한 문장의 마지막 어절에서 끝 세 글자가 같습니다. 어미 분석은 하지 않습니다. 처음에는 꺼 두며 ‘표시 고르기’에서 켭니다.','The final three characters of the last word match across adjacent sentences. No morphology is inferred. Off until you turn it on under “Choose flags.”')],
       ['R','KO · EN',t('한 문장에서 두 어절 이상, 합계 네 글자 이상인 구절이 겹치지 않고 반복됩니다. 영어 기능어만 이어진 구절 등은 제외합니다.','A non-overlapping phrase of at least two words and four characters repeats within a sentence. Some short or function-word-only matches are excluded.')],
       ['D','KO',t('여덟 문장 이내에 ‘없다·없었다’ 종결이나 부정 표현이 각각 세 번 이상, 또는 문두의 ‘그리고·다만’이 두 번 이상 나옵니다.','Within eight sentences, a sentence ending in “was not there” recurs three or more times, a negation (“is not”) recurs three or more times, or an “and / however” opening recurs twice or more.')],
-      ['X','KO · EN',t('‘단순한 … 아니었다’, ‘…가 아니라’, “not just”와 같은 대조를 표시합니다.','Flags forms like “not just” or “it wasn’t simply.”')],
+      ['X','KO · EN',t('‘단순한 … 아니었다’, ‘…가 아니라’, “not just”와 같은 대조를 표시합니다. ‘…가 아니라’는 처음에는 꺼 두며 ‘표시 고르기’에서 켭니다.','Flags forms like “not just” or “it wasn’t simply.” The Korean “…가 아니라” form is off until you turn it on.')],
       ['T','KO · EN',t('‘…을 의미했다’, ‘…라는 사실을 깨달았다’, “a silent expression of” 같은 해설의 형태를 찾습니다.','Looks for phrases such as “it meant that,” “she realized that” and “a silent expression of.”')],
       ['V','KO',t('‘바람도, 물새 울음소리도 없었다’처럼 부재를 나란히 열거한 표현입니다.','Two absent things or reactions are listed together, as in “no wind, no cry of a gull.”')],
       ['G','KO',t('‘시선·얼굴·소매’ 등과 ‘훑다·스쳐 갔다’ 등의 조합을 찾습니다. 그 행동이 실제로 필요했는지는 작가가 판단합니다.','Pairs a gaze or body cue with a scanning action. Only the writer can assess its purpose.')]
@@ -61,7 +61,7 @@
   });
   $('#lang').onclick=()=>{
     language=t('en','ko');document.documentElement.lang=language;
-    document.title=t('SlopKO 로컬 검사기 v0.1.1','SlopKO local checker v0.1.1');
+    document.title=t('SlopKO 로컬 검사기 v0.1.2','SlopKO local checker v0.1.2');
     translations.forEach(([node,ko,en])=>node.textContent=t(ko,en));
     labels.forEach(([node,ko,en])=>node.setAttribute('aria-label',t(ko,en)));
     $('#lang span').textContent=t('EN','KO');
