@@ -46,7 +46,7 @@
       ['D','KO',t('여덟 문장 이내에 ‘없다·없었다’ 종결이나 부정 표현이 각각 세 번 이상, 또는 문두의 ‘그리고·다만’이 두 번 이상 나옵니다.','Within eight sentences, three negative endings or contrasts, or two “and / however” openings recur.')],
       ['X','KO · EN',t('‘단순한 … 아니었다’, ‘…가 아니라’, “not just”와 같은 대조를 표시합니다.','Flags forms like “not just” or “it wasn’t simply.”')],
       ['T','KO · EN',t('‘…을 의미했다’, ‘…라는 사실을 깨달았다’, “a silent expression of” 같은 해설의 형태를 찾습니다.','Looks for phrases such as “it meant that,” “she realized that” and “a silent expression of.”')],
-      ['V','KO',t('‘큰 소리도, 눈물 짜는 소리도 없었다’처럼 부재를 나란히 열거한 표현입니다.','Two absent things or reactions are listed together, as in “not a cry, not a tear.”')],
+      ['V','KO',t('‘바람도, 물새 울음소리도 없었다’처럼 부재를 나란히 열거한 표현입니다.','Two absent things or reactions are listed together, as in “no wind, no cry of a gull.”')],
       ['G','KO',t('‘시선·얼굴·소매’ 등과 ‘훑다·스쳐 갔다’ 등의 조합을 찾습니다. 그 행동이 실제로 필요했는지는 작가가 판단합니다.','Pairs a gaze or body cue with a scanning action. Only the writer can assess its purpose.')]
     ];
     const table=rows.map(([id,lang,desc],i)=>(i===5?'<h3>'+t('실험 규칙','Experimental rules')+'</h3>':'')+'<div class="rule-row"><div><strong>'+esc(labels[id])+'</strong><small>'+lang+'</small></div><p>'+esc(desc)+'</p></div>').join('');
