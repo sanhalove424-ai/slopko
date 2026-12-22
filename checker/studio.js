@@ -38,7 +38,27 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const byLine=Object.create(null);
     groups.forEach(g=>g.rows.forEach(row=>{byLine[row.i]=g.i}));
     return {raw,s,A,lang,mode,kind,groups,order,byLine,dec:new Map(),memo:new Map(),cursor:order[0]??-1,
-      conceal:false,done:false,scroll:0,history:[],id:Date.now().toString(36)+'-'+(++readId)};
+      conceal:false,done:false,unsaved:false,scroll:0,history:[],id:Date.now().toString(36)+'-'+(++readId)};
+  }
+  // A decision follows its passage into the next check while the rule type and the
+  // wording stay the same. Duplicates are matched in order, only when none was
+  // added or removed. Returns how many judged passages could not be matched.
+  function carryOver(from,to){
+    const index=d=>{const m=new Map();for(const g of d.groups){const k=g.type+'|'+g.rows.map(r=>r.text).join('\n');if(m.has(k))m.get(k).push(g);else m.set(k,[g])}return m};
+    const old=index(from),now=index(to);let lost=0;
+    for(const [k,list] of old){
+      const next=now.get(k)||[];
+      list.forEach((g,i)=>{
+        if(!from.dec.has(g.key)&&!from.memo.has(g.key))return;
+        if(next.length!==list.length){lost++;return}
+        if(from.dec.has(g.key))to.dec.set(next[i].key,from.dec.get(g.key));
+        if(from.memo.has(g.key))to.memo.set(next[i].key,from.memo.get(g.key));
+      });
+    }
+    to.unsaved=from.unsaved&&Boolean(to.dec.size||to.memo.size);
+    const open=to.order.find(id=>!to.dec.has(to.groups[id].key));
+    if(open!=null)to.cursor=open;
+    return lost;
   }
   function current(){
     if(stat.mode==='mine')return stat.mine;
@@ -119,16 +139,24 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
   }
   function loadInput(text){
     if(stat.input!==text&&(stat.input||stat.mine))setUndo();
-    stat.mode='mine';stat.input=text;stat.edit=true;stat.check='auto';stat.mine=null;render();
+    stat.mode='mine';stat.input=text;stat.edit=true;stat.check='auto';
+    if(stat.mine&&stat.mine.raw!==text)stat.mine=null;
+    render();
     $('#draft')?.focus({preventScroll:true});
   }
   function checkInput(){
     if(!stat.input.trim()||stat.input.length>LIMIT)return;
+    let lost=0;
     if(!stat.mine||stat.mine.raw!==stat.input||stat.mine.mode!==stat.check){
-      if(stat.mine)stat.undo={input:stat.mine.raw,check:stat.mine.mode,mine:stat.mine,edit:false};
+      const before=stat.mine;
       stat.mine=checkState(stat.input,stat.check,'mine');
+      if(before){
+        stat.undo={input:before.raw,check:before.mode,mine:before,edit:false};
+        lost=carryOver(before,stat.mine);
+      }
     }
     stat.edit=false;render();go('#demo');
+    if(lost)toast(t('문장이 바뀐 대목의 판단 '+lost+'건은 이어 오지 못했습니다. ‘원고 편집’의 ‘이전 원고 복원’으로 돌아갈 수 있습니다.',lost+' decision(s) on changed passages were not carried over. Use “Restore previous draft” under “Edit draft” to go back.'));
     announce(t('검사 완료. 검토할 곳 '+stat.mine.groups.length+'개.','Check complete. '+stat.mine.groups.length+' passages.'));
   }
   function draftHeader(d){
@@ -209,7 +237,7 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const keyGroup=g.type==='XT'||g.type==='X'||g.type==='T'||g.type==='V'||g.type==='G';
     return '<div class="review-header"><div>'+icon('scan')+t('검토할 곳','Review')+' <b>'+(pos+1)+' / '+n+'</b></div>'+picks+'</div>'+
       '<div class="review-content"><div class="line-no">'+line+'</div><h3>'+esc(labels[g.type])+'</h3><div class="reasons'+(keyGroup?' gold':'')+'" lang="'+d.lang+'">'+crop+full+'</div><p class="prompt">'+esc(prompts(g,d))+'</p></div>'+
-      '<div class="verdict"><details class="memo"'+(memo?' open':'')+'><summary>'+icon('pencil')+t('판단 이유 메모','Note your reason')+'</summary><textarea id="memo" maxlength="500" rows="2" spellcheck="false" aria-label="'+t('판단 이유','Decision note')+'" placeholder="'+t('예를 들어, 이 반복이 있어야 마지막 대사가 산다.','What would the scene lose?')+'">'+esc(memo)+'</textarea></details>'+
+      '<div class="verdict"><details class="memo"'+(memo?' open':'')+'><summary>'+icon('pencil')+t('판단 이유 메모','Note your reason')+'</summary><textarea id="memo" maxlength="500" rows="2" spellcheck="false" aria-label="'+t('판단 이유','Decision note')+'" placeholder="'+t('예를 들어, 이 반복이 있어야 마지막 대사가 산다.','What would the scene lose?')+'">\n'+esc(memo)+'</textarea></details>'+
       '<div class="choices" role="group" aria-label="'+t('작가의 판단','Your decision')+'">'+actions.map(a=>'<button class="choice" data-choose="'+a+'" aria-pressed="'+(a===rec?.action)+'">'+icon(actIcon[a])+actionName(a)+'</button>').join('')+'</div>'+
       (rec?'<div class="choice-foot">'+button('unjudge',t('선택 취소','Clear decision'),null,'plain')+button('next',d.dec.size===n?t('결과 보기','Summary'):t('다음 표시','Next flag'),null,'plain')+'</div>':'')+'</div>'
   }
@@ -262,7 +290,7 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const d=current(),g=d.groups[d.cursor];
     if(!g)return;
     rememberScroll();
-    d.history.push({i:d.cursor,prev:d.dec.get(g.key)});
+    d.history.push({i:d.cursor,prev:d.dec.get(g.key)});d.unsaved=true;
     if(a==null){d.dec.delete(g.key);render();return}
     d.dec.set(g.key,{action:a,at:new Date().toISOString()});
     announce(actionName(a)+' · '+t('판단 기록됨','Decision saved'));
@@ -290,7 +318,8 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       const blob=new Blob([json],{type:'application/json;charset=utf-8'});
       const url=URL.createObjectURL(blob),a=document.createElement('a');
       a.href=url;a.download='SlopKO-'+d.kind+'-'+d.id+'.json';
-      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      d.unsaved=false
     };
     $('[data-do="copyJson"]').onclick=()=>copyText(json,$('#json'),$('.copy-status'));
   }
@@ -326,7 +355,9 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
         announce(d.conceal?t('선택한 대목을 가렸습니다.','Selection hidden.'):t('원문으로 돌아왔습니다.','Passage restored.'));break;
       case 'check':checkInput();break;
       case 'file':$('#openTxt').click();break;
-      case 'cancel':stat.edit=false;stat.input=d.raw;stat.check=d.mode;render();break;
+      case 'cancel':
+        if(stat.input!==d.raw){setUndo();toast(t('고치던 원고는 ‘원고 편집’의 ‘이전 원고 복원’으로 되살릴 수 있습니다.','Your unchecked edits can be restored with “Restore previous draft” under “Edit draft”.'))}
+        stat.edit=false;stat.input=d.raw;stat.check=d.mode;render();break;
       case 'clear':{
         const wipe=()=>{setUndo();stat.mine=null;stat.input='';stat.edit=true;render();$('#draft').focus({preventScroll:true})};
         const dn=stat.mine?stat.mine.dec.size:0,mn=stat.mine?stat.mine.memo.size:0;
@@ -337,7 +368,7 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
         break}
       case 'clearLog':
         openDialog('confirm',t('판단 기록을 지울까요?','Clear your decisions?'),'<p>'+t('이 원고의 판단 '+d.dec.size+'건과 메모 '+d.memo.size+'건을 지웁니다. 원고는 그대로 둡니다. 지운 기록은 되돌릴 수 없으니 필요하면 먼저 ‘기록 저장’으로 내려받으세요.','This clears '+d.dec.size+' decision(s) and '+d.memo.size+' note(s). Your text stays. This cannot be undone, so export first if you need them.')+'</p><div class="dialog-actions">'+button('yes',t('판단 기록 지우기','Clear decisions'),null,'btn main compact')+button('no',t('취소','Cancel'),null,'btn compact')+'</div>');
-        $('[data-do="yes"]').onclick=()=>{$('#modal').close();d.dec.clear();d.memo.clear();d.history=[];d.done=false;d.conceal=false;d.cursor=d.order[0]??-1;render();announce(t('판단 기록을 지웠습니다. 원고는 그대로입니다.','Decisions cleared. Your text is unchanged.'))};
+        $('[data-do="yes"]').onclick=()=>{$('#modal').close();d.dec.clear();d.memo.clear();d.history=[];d.unsaved=false;d.done=false;d.conceal=false;d.cursor=d.order[0]??-1;render();announce(t('판단 기록을 지웠습니다. 원고는 그대로입니다.','Decisions cleared. Your text is unchanged.'))};
         $('[data-do="no"]').onclick=()=>$('#modal').close();
         break;
       case 'undoInput':
@@ -359,8 +390,9 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const b=e.target.closest('[data-do],[data-pick],[data-choose]');
     if(!b||b.disabled)return;
     if(b.hasAttribute('data-pick')){
-      if(!b.matches('button')&&String(getSelection()).length)return;
-      const isKeyboard=e.detail===0,idx=+b.dataset.pick;pick(idx);
+      const isKeyboard=e.detail===0;
+      if(!isKeyboard&&!b.matches('button')&&String(getSelection()).length)return;
+      const idx=+b.dataset.pick;pick(idx);
       if(isKeyboard)host.querySelector('[data-pick="'+idx+'"]')?.focus({preventScroll:true});
     }else if(b.dataset.choose)decide(b.dataset.choose);
     else handleTask(b.dataset.do);
@@ -374,25 +406,35 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       stat.input=e.target.value;updateInput()
     }else if(e.target.id==='memo'){
       const d=current(),g=d.groups[d.cursor];
+      d.unsaved=true;
       if(e.target.value.trim())d.memo.set(g.key,e.target.value);else d.memo.delete(g.key);
       const f=host.querySelector('.desk-bottom');if(f)f.outerHTML=bottom(d)
     }
   });
+  // UTF-8 first, UTF-16 when a byte order mark says so, then the Korean Windows
+  // code page (CP949) that older editors still write.
+  function decode(bytes){
+    const read=name=>new TextDecoder(name,{fatal:true}).decode(bytes);
+    if(bytes[0]===0xFF&&bytes[1]===0xFE)return read('utf-16le');
+    if(bytes[0]===0xFE&&bytes[1]===0xFF)return read('utf-16be');
+    try{return read('utf-8')}catch{return read('euc-kr')}
+  }
   host.addEventListener('change',async e=>{
     const field=e.target;
     if(field.id==='checkLang'){stat.check=field.value;updateInput()}
     else if(field.id==='sample'){rememberScroll();stat.sample=field.value;stat.sourceLang=ui();render();$('#sample').focus({preventScroll:true})}
     else if(field.id==='openTxt'&&field.files[0]){
       const f=field.files[0];field.value='';
-      if(!/\.(txt|md)$/i.test(f.name)||f.size>500000){toast(t('500KB 이하의 UTF-8 TXT 또는 MD 파일을 골라 주세요.','Choose a UTF-8 TXT or MD file up to 500 KB.'));return}
+      if(!/\.(txt|md)$/i.test(f.name)||f.size>500000){toast(t('500KB 이하의 TXT 또는 MD 파일을 골라 주세요.','Choose a TXT or MD file up to 500 KB.'));return}
       try{
-        const content=new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer());
+        const content=decode(new Uint8Array(await f.arrayBuffer()));
         if(!field.isConnected)return;
         if(content.includes('\u0000'))throw Error();
         loadInput(content.replace(/\r\n?/g,'\n'));
-      }catch{toast(t('UTF-8 형식의 텍스트를 읽을 수 있습니다.','Use a UTF-8 plain text file.'))}
+      }catch{toast(t('글자를 읽을 수 없는 파일입니다. UTF-8 텍스트로 저장한 뒤 다시 열어 주세요.','This file could not be read as text. Save it as UTF-8 and try again.'))}
     }
   });
+  window.addEventListener('beforeunload',e=>{if(stat.mine&&stat.mine.unsaved)e.preventDefault()});
   $$('.modes button').forEach(b=>b.addEventListener('click',()=>mode(b.dataset.mode)));
   $$('[data-start]').forEach(a=>a.addEventListener('click',()=>{
     if(a.dataset.start==='sample'){mode('sample',{sample:'tide'});if(current().done){current().done=false;pick(current().order[0])}}
