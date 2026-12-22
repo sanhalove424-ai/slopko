@@ -32,7 +32,7 @@
 |---|---|---|
 | P | 한·영 | 목록에 등록한 상투 표현 |
 | O | 한·영 | 이웃한 문장의 같은 첫머리 |
-| E | 한 | 이웃한 문장의 같은 끝 세 글자 |
+| E | 한 | 이웃한 문장의 같은 끝 세 글자 (‘-습니다·-ㅂ니까’는 다섯 글자) |
 | R | 한·영 | 한 문장 안의 구절 반복 |
 | D | 한 | 여덟 문장 안에 몰린 ‘없다’·부정·‘그리고/다만’ |
 | X, T | 한·영 | 틀에 박힌 대조, 의미를 풀어 쓴 해설 (실험 규칙) |
@@ -54,6 +54,7 @@ tests/      엔진 테스트, 브라우저 흐름 테스트
 node --test tests/engine.test.cjs          # Node 18 이상, 의존성 없음
 npm install && npx playwright install chromium
 node tests/ui.e2e.cjs                       # 입력 → 샘플 전환 → 내 원고 복구 → 지우기 → 기록 내보내기
+node tests/review.e2e.cjs                   # 다시 검사 → 고치던 원고 → 파일 → 새로고침 → HTML이 든 원고
 ```
 
 설치된 Chrome을 쓰려면 `CHROME_PATH=/경로/chrome node tests/ui.e2e.cjs`로 실행합니다.
