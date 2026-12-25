@@ -1,0 +1,72 @@
+{
+  "format": "SlopKO/4",
+  "version": "0.1.2",
+  "exportedAt": "2026-12-25T05:45:58.252Z",
+  "document": {
+    "id": "my2khk8a-2",
+    "textHash": "5ccd2b64fefa10f5b3d32dffa888372400589d89ce51bc8038508bd69de69998",
+    "previousTextHash": null,
+    "hash": "SHA-256 of UTF-8, NFC, LF",
+    "kind": "mine",
+    "language": "ko",
+    "offsets": "UTF-16, NFC, LF, zero-based, end exclusive",
+    "characters": 132,
+    "sentences": 10,
+    "flaggedSentences": 2,
+    "passages": 2,
+    "decisions": 1,
+    "optionalRules": []
+  },
+  "entries": [
+    {
+      "passageId": "p-48a2f140-b79c-4aef-a86d-d6c2e8d797ac",
+      "textHash": "95dadda6726d00538244c253a064f41455596edf2a83d8cc59966c756583af47",
+      "prevHash": "99bd54ae3e37ebf94e50d80ea3c32bbc0b05cca2763ccd749e09ba80505e147b",
+      "nextHash": "d2ae2f1517e7b6635124c6a41a8c3f410d9427a13a0869106e894ab5169cd20e",
+      "sentences": [
+        8
+      ],
+      "from": 86,
+      "to": 115,
+      "text": "시선이 푸른 깃발을 훑고, 푸른 깃발을 다시 훑었다.",
+      "prev": "종이 울렸다.",
+      "next": "북이 멎었다.",
+      "samePassages": {
+        "index": 1,
+        "context": [
+          [
+            "종이 울렸다.",
+            "북이 멎었다."
+          ],
+          [
+            "종이 울렸다.",
+            "북이 멎었다."
+          ]
+        ]
+      },
+      "type": "G",
+      "reasons": [
+        {
+          "rule": "R",
+          "match": "푸른 깃발을"
+        },
+        {
+          "rule": "G",
+          "match": "시선이 푸른 깃발을 훑고"
+        }
+      ],
+      "decision": "keep",
+      "scope": "scene",
+      "reasonTag": null,
+      "seen": "text",
+      "note": "서문에서만 시선 동작을 유지",
+      "decidedAt": "2026-12-25T05:45:54.545Z",
+      "history": [
+        {
+          "action": "keep",
+          "at": "2026-12-25T05:45:54.545Z"
+        }
+      ]
+    }
+  ]
+}

@@ -89,5 +89,5 @@ test('language detection', () => {
 });
 
 test('engine reports the release version', () => {
-  assert.equal(E.VERSION, '0.1.2');
+  assert.equal(E.VERSION, '0.1.3');
 });

@@ -61,7 +61,7 @@
   });
   $('#lang').onclick=()=>{
     language=t('en','ko');document.documentElement.lang=language;
-    document.title=t('SlopKO 로컬 검사기 v0.1.2','SlopKO local checker v0.1.2');
+    document.title=t('SlopKO 로컬 검사기 v0.1.3','SlopKO local checker v0.1.3');
     translations.forEach(([node,ko,en])=>node.textContent=t(ko,en));
     labels.forEach(([node,ko,en])=>node.setAttribute('aria-label',t(ko,en)));
     $('#lang span').textContent=t('EN','KO');
