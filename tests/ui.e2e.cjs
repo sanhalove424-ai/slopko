@@ -133,7 +133,7 @@ const skipScene = async (p) => {
     await download.saveAs(file);
     const json = JSON.parse(fs.readFileSync(file, 'utf8'));
     const textsFromDraft = json.entries.every((e) => draft.normalize('NFC').includes(e.text));
-    check('6b JSON 파일 저장', json.format === 'SlopKO/4' && json.version === '0.1.3' && json.entries.length === 2 && textsFromDraft && json.entries.some((e) => e.note) && json.entries.some((e) => e.reasonTag === 'voice' && e.scope === 'scene'),
+    check('6b JSON 파일 저장', json.format === 'SlopKO/4' && json.version === '0.1.4' && json.entries.length === 2 && textsFromDraft && json.entries.some((e) => e.note) && json.entries.some((e) => e.reasonTag === 'voice' && e.scope === 'scene'),
       download.suggestedFilename() + ' · 항목 ' + json.entries.length + ' · 선택한 원문 포함 ' + textsFromDraft);
     await page.click('#closeModal');
 

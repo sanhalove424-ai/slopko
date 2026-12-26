@@ -106,15 +106,35 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     return fit;
   }
   // 따로 남긴 기록과 같은 판단인지. 같은 기록 파일을 다시 불러와도 겹쳐 쌓이지 않게 하려는 것이다.
-  const twin=(a,b)=>['text','type','prev','next','nth','note'].every(k=>a[k]===b[k])&&a.dec?.pid===b.dec?.pid&&a.dec?.action===b.dec?.action&&a.past?.pid===b.past?.pid;
-  const placed=(d,x)=>x.dec&&d.groups.some(g=>{const v=d.dec.get(g.key);return v&&v.pid===x.dec.pid&&v.action===x.dec.action&&(!x.note||x.note===d.memo.get(g.key))});
+  const twin=(a,b)=>['text','type','prev','next','nth','note'].every(k=>a[k]===b[k])&&['pid','action','scope','tag'].every(k=>a.dec?.[k]===b.dec?.[k])&&a.past?.pid===b.past?.pid&&steps(a).join()===steps(b).join();
+  const logOf=x=>x.dec?.log||x.past?.log||[],step=h=>h.action+' '+h.at,steps=x=>logOf(x).map(step);
+  const sameCall=(a,b)=>Boolean(a&&b&&a.pid===b.pid&&a.action===b.action);
+  // 지금 이 자리에 있는 것이 불러온 기록을 다 담고 있는지. 메모, 적용 범위, 이유 태그, 바꾼 이력 가운데 하나라도 새것이면 아니다.
+  function covers(d,g,x){
+    const dec=d.dec.get(g.key),had=steps({dec,past:d.past.get(g.key)});
+    return (!x.note||x.note===d.memo.get(g.key))&&(!x.dec||sameCall(dec,x.dec)&&dec.scope===x.dec.scope&&(!x.dec.tag||x.dec.tag===dec.tag))&&steps(x).every(h=>had.includes(h));
+  }
+  const placed=(d,x)=>x.dec&&d.groups.some(g=>covers(d,g,x));
+  // 이미 판단이나 메모가 있는 자리에 기록을 더한다. 비어 있던 메모와 이유 태그를 채우고 바꾼 이력을 합친다. 서로 다른 값이 하나라도 있으면 지금 것에 손대지 않는다.
+  function fill(d,g,x){
+    const dec=d.dec.get(g.key),note=d.memo.get(g.key);
+    if(x.past||x.note&&note&&x.note!==note)return false;
+    if(x.dec){
+      if(!sameCall(dec,x.dec)||dec.scope!==x.dec.scope||x.dec.tag&&dec.tag&&x.dec.tag!==dec.tag)return false;
+      const had=steps({dec}),log=[...x.dec.log.filter(h=>!had.includes(step(h))),...dec.log];
+      if(log.every(h=>h.at))log.sort((a,b)=>a.at<b.at?-1:a.at>b.at?1:0);
+      d.dec.set(g.key,{...dec,tag:dec.tag||x.dec.tag,log});
+    }
+    if(x.note)d.memo.set(g.key,x.note);
+    return true;
+  }
   // 문장 번호가 아니라 구절 원문과 앞뒤 문장으로 판단을 옮긴다. 자리가 분명하지 않으면 옮기지 않고 따로 남긴다.
   function attach(d,recs,{source,exact=false}={}){
     let moved=0,same=0,fresh=0;const left=[],lines=new Set(d.A.sentences.map(x=>x.text));
     const texts=[...new Set(recs.map(x=>x.text))];
     texts.forEach(text=>{
       const spots=around(d,text),where=spots.map(g=>sides(d,g)),mine=recs.filter(x=>x.text===text);
-      const live=mine.filter(x=>!x.why),known=live.find(x=>x.same)?.same,list=known||live.map(x=>[x.prev,x.next]),used=new Set();
+      const live=mine.filter(x=>!x.why),known=live.find(x=>x.same)?.same,list=known||live.map(x=>[x.prev,x.next]);
       const prior=source&&live.length&&(known||spots.length>1)?around(source,text):[];
       const keys=prior.length===list.length?prior.map(g=>paragraphKey(source,g)):[];
       const fit=align(list,where,lines,keys,keys.length?spots.map(g=>paragraphKey(d,g)):[]);
@@ -133,11 +153,14 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
           // 옛 원고에도 새 원고에도 하나뿐인데 앞뒤가 다 바뀐 경우. 옛 앞뒤 문장이 다른 곳에 남아 있으면 원래 자리는 지워졌거나 고쳐 쓴 것이다.
           if(j<0&&list.length===1&&spots.length===1&&!lines.has(x.prev)&&!lines.has(x.next))j=0;
         }
-        const g=spots[j],now=g&&d.dec.get(g.key);
+        const g=spots[j];
         if(g&&!sameRules(x,g)){if(!x.why&&(x.dec||x.note))fresh++;left.push({...x,why:'rules'});return}
-        if(g&&now&&x.dec&&now.pid===x.dec.pid&&now.action===x.dec.action){same++;return}
-        if(!g||used.has(j)||touched(d,g)){if(!x.why&&(x.dec||x.note))fresh++;left.push({...x,why:!spots.length?(d.s.includes(text)?'recheck':'gone'):g?'taken':'ambiguous'});return}
-        used.add(j);
+        if(g&&touched(d,g)){
+          if(covers(d,g,x)){same++;return}
+          // 따로 남긴 기록으로는 채우지 않는다. 작가가 지운 메모가 다시 검사할 때 되살아나지 않게 하려는 것이다.
+          if(!x.why&&fill(d,g,x)){moved++;return}
+        }
+        if(!g||touched(d,g)){if(!x.why&&(x.dec||x.note))fresh++;left.push({...x,why:!spots.length?(d.s.includes(text)?'recheck':'gone'):!g?'ambiguous':sameCall(d.dec.get(g.key),x.dec)?'differs':'taken'});return}
         if(x.dec)d.dec.set(g.key,x.dec);if(x.past)d.past.set(g.key,x.past);if(x.note)d.memo.set(g.key,x.note);
         if(x.dec||x.note)moved++;
       });
@@ -145,16 +168,29 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const kept=left.filter((x,i)=>!placed(d,x)&&![...d.orphans,...left.slice(0,i)].some(y=>twin(x,y))),count=a=>a.filter(x=>x.dec||x.note).length;
     d.orphans=d.orphans.concat(kept);return {moved,same:same+count(left)-count(kept),left:count(kept),fresh};
   }
-  // 두 글에 똑같이 남은 문장의 비율. 짧은 쪽을 기준으로 한다.
+  // 두 글에 똑같이 남은 문장의 수.
   function overlap(a,b){
     const count=new Map();let hit=0;b.A.sentences.forEach(x=>count.set(x.text,(count.get(x.text)||0)+1));
     a.A.sentences.forEach(x=>{const n=count.get(x.text)||0;if(n){hit++;count.set(x.text,n-1)}});
-    return hit/Math.max(1,Math.min(a.A.sentences.length,b.A.sentences.length));
+    return hit;
   }
   // 고친 원고인지 다른 원고인지. 분명할 때만 스스로 정하고 나머지는 작가에게 묻는다.
+  // 아주 짧은 글은 한두 문장만 겹쳐도 절반이 넘는다. 세 문장이 못 되게 겹치면 긴 쪽에서도 절반이 넘어야 고친 원고로 본다.
   function relation(a,b){
-    const share=overlap(a,b);if(share>=.5)return 'same';
-    return share<=.1&&Math.min(a.A.sentences.length,b.A.sentences.length)>=10?'other':'ask';
+    const hit=overlap(a,b),sizes=[a,b].map(d=>d.A.sentences.length),short=Math.max(1,Math.min(...sizes));
+    if(hit>=short/2&&(hit>=3||hit>Math.max(...sizes)/2))return 'same';
+    return hit<=short/10&&short>=10?'other':'ask';
+  }
+  // 불러온 기록이 이 원고의 것으로 보이는지. 구절만 같아서는 모자라고 바로 앞이나 뒤 문장도 함께 남아 있어야 한다.
+  // few: 자리를 찾은 기록이 절반이 안 됨, thin: 구절은 있으나 앞뒤 문장이 다름, 빈 문자열: 이 원고의 기록.
+  function doubt(d,recs){
+    const live=recs.filter(x=>!x.why),found=live.filter(x=>around(d,x.text).length);
+    if(found.length*2<live.length)return 'few';
+    const known=found.filter(x=>x.prev||x.next);
+    // 0.1.0 기록에는 앞뒤 문장이 없다. 서로 다른 구절이 둘 이상 맞을 때만 묻지 않는다.
+    if(!known.length)return new Set(found.map(x=>x.text)).size>1?'':'thin';
+    const near=known.filter(x=>around(d,x.text).some(g=>{const [p,n]=nearText(d,g);return x.prev&&x.prev===p||x.next&&x.next===n}));
+    return near.length*2>=known.length?'':'thin';
   }
   // 이 탭 안에서만 버틴다(새로고침·이동). 탭을 닫으면 사라진다.
   const KEY='slopko/4';
@@ -259,10 +295,16 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     stat.mode='mine';stat.input=text;stat.edit=true;stat.check='auto';stat.mine=null;render();
     $('#draft')?.focus({preventScroll:true});
   }
-  const ask=(title,body,yes,no,onYes,onNo)=>{
+  // 단추를 누르지 않고 Esc나 닫기로 나가면 onClose를 부른다.
+  const ask=(title,body,yes,no,onYes,onNo,onClose)=>{
     openDialog('confirm',title,'<p>'+body+'</p><div class="dialog-actions">'+button('yes',yes,null,'btn main compact')+button('no',no,null,'btn compact')+'</div>');
-    $('[data-do="yes"]').onclick=()=>{$('#modal').close();onYes()};
-    $('[data-do="no"]').onclick=()=>{$('#modal').close();onNo()};
+    const box=$('#modal');let picked=false;
+    const pickOne=f=>()=>{picked=true;box.close();f()};
+    $('[data-do="yes"]').onclick=pickOne(onYes);
+    $('[data-do="no"]').onclick=pickOne(onNo);
+    // close 이벤트는 늦게 온다. 그 사이 다음 질문이 열렸으면 그 창이 닫힐 때까지 기다린다.
+    const closed=()=>{if(box.open)return;box.removeEventListener('close',closed);if(!picked)onClose()};
+    box.addEventListener('close',closed);
   };
   function checkInput(){
     if(!stat.input.trim()||stat.input.length>LIMIT)return;
@@ -272,7 +314,8 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     if(kin!=='ask'||!n&&!told){adopt(next,before,kin==='same',n);return}
     ask(t('앞 원고를 고친 글인가요?','Is this a revision of the last draft?'),
       t('앞 원고에 남긴 '+[n?'판단과 메모 '+n+'건':'',told?'인물 질문의 답':''].filter(Boolean).join(', ')+'이 있습니다. 고친 글이면 이어 가고, 다른 글이면 새로 시작합니다. 새로 시작해도 ‘이전 원고 복원’으로 한 번 돌아갈 수 있습니다.','The last draft has '+[n?n+' decision(s) or note(s)':'',told?'answers about the character':''].filter(Boolean).join(' and ')+'. Carry them over if this is a revision, or start fresh if it is a different text. You can still restore the previous draft once.'),
-      t('고친 글, 이어 가기','Revision, carry over'),t('다른 글, 새로 시작','Different, start fresh'),()=>adopt(next,before,true,n),()=>adopt(next,before,false,n));
+      t('고친 글, 이어 가기','Revision, carry over'),t('다른 글, 새로 시작','Different, start fresh'),()=>adopt(next,before,true,n),()=>adopt(next,before,false,n),
+      ()=>{if(stat.pending)toast(t('불러온 기록은 아직 붙이지 않았습니다. 원고를 검사하면 이어서 붙습니다.','The imported log has not been placed yet. It will be placed when you check a draft.'))});
   }
   function adopt(next,before,same,n){
     if(before)stat.undo={input:before.raw,check:before.mode,mine:before,prior:null,edit:false};
@@ -298,17 +341,24 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
     const exact=!!hash&&file.doc.hash===hash;
     revive(trial,own);const r=attach(trial,file.recs,{exact}),n=r.moved+r.left;
     const skipped=file.skipped?t(' 읽지 못한 '+file.skipped+'건은 건너뛰었습니다.',' Skipped '+file.skipped+' unreadable.'):'';
+    const theirs=file.doc.scene,told=!answered(d)&&theirs,mine=own.length||answered(d);
+    const kept=theirs&&!told&&['who','why','stake'].some(k=>theirs[k].trim()!==d.scene[k].trim());
     const done=()=>{
-      const told=!answered(d)&&file.doc.scene;
-      trial.scene=told?{...file.doc.scene,state:d.scene.state||file.doc.scene.state}:d.scene;
-      Object.assign(trial,{id:own.length?d.id:file.doc.id||d.id,parent:own.length?d.parent:exact?file.doc.parent:file.doc.hash||d.parent,history:d.history,cursor:d.cursor,scroll:d.scroll});
+      trial.scene=told?{...theirs,state:d.scene.state||theirs.state}:d.scene;
+      Object.assign(trial,{id:mine?d.id:file.doc.id||d.id,parent:mine?d.parent:exact?file.doc.parent:file.doc.hash||d.parent,history:d.history,cursor:d.cursor,scroll:d.scroll});
       stat.mine=trial;stat.pending=null;render();
-      toast(!n?(told?t('인물 질문의 답을 불러왔습니다.','Answers about the character loaded.'):t('이미 모두 들어 있는 기록입니다.','Every record in this log is already here.'))+skipped:t('기록 '+n+'건 가운데 '+r.moved+'건을 붙였습니다.'+(r.left?' '+r.left+'건은 판단 기록에 따로 남겼습니다.':'')+(exact||!file.doc.hash?'':' 기록을 저장한 뒤에 원고가 바뀌었습니다.'),r.moved+' of '+n+' record(s) placed.'+(exact||!file.doc.hash?'':' The draft has changed since this log was saved.'))+skipped);
+      const placedNote=!n?(told?t('인물 질문의 답을 불러왔습니다.','Answers about the character loaded.'):kept?'':t('이미 모두 들어 있는 기록입니다.','Every record in this log is already here.')):t('기록 '+n+'건 가운데 '+r.moved+'건을 붙였습니다.'+(r.left?' '+r.left+'건은 판단 기록에 따로 남겼습니다.':'')+(exact||!file.doc.hash?'':' 기록을 저장한 뒤에 원고가 바뀌었습니다.'),r.moved+' of '+n+' record(s) placed.'+(r.left?' '+r.left+' kept in the review log.':'')+(exact||!file.doc.hash?'':' The draft has changed since this log was saved.'));
+      toast((placedNote+(kept?t(' 인물 질문은 지금 답을 그대로 두었습니다.',' Your current answers about the character were kept.'):'')+skipped).trim());
     };
-    if(exact||r.moved*2>=n){done();return}
-    ask(t('다른 원고의 기록 같습니다','This log may be from another draft'),
-      t('기록 '+n+'건 가운데 '+r.moved+'건만 이 원고에서 자리를 찾았습니다. 그래도 불러오면 나머지는 판단 기록에 따로 남습니다.','Only '+r.moved+' of '+n+' record(s) match this draft. If you import anyway, the rest stay in the review log.')+esc(skipped),
-      t('그래도 불러오기','Import anyway'),t('불러오지 않기','Do not import'),done,()=>{stat.pending=null;save()});
+    const drop=()=>{stat.pending=null;save();toast(t('기록을 불러오지 않았습니다.','The log was not imported.'))};
+    // 해시나 원고 ID가 같으면 이 원고의 기록이다. 새로 붙일 것이 없을 때도 묻지 않는다.
+    const why=exact||file.doc.id&&file.doc.id===d.id||!n&&!told?'':file.recs.some(x=>!x.why)?doubt(d,file.recs):'scene';
+    if(!why){done();return}
+    ask(why==='few'?t('다른 원고의 기록 같습니다','This log may be from another draft'):t('이 원고의 기록이 맞나요?','Is this log from this draft?'),
+      (why==='few'?t('기록 '+n+'건 가운데 '+r.moved+'건만 이 원고에서 자리를 찾았습니다. 그래도 불러오면 나머지는 판단 기록에 따로 남습니다.','Only '+r.moved+' of '+n+' record(s) match this draft. If you import anyway, the rest stay in the review log.')
+      :why==='thin'?t('판단한 구절은 이 원고에도 있지만 앞뒤 문장이 달라, 우연히 같은 문장일 수 있습니다. 이 원고의 기록일 때만 불러오세요.','The reviewed passage appears in this draft, but the sentences around it differ. Import only if this log belongs to this draft.')
+      :t('판단한 구절로는 어느 원고의 기록인지 가릴 수 없습니다. 이 원고의 기록일 때만 불러오세요.','The log has no passage that shows which draft it came from. Import only if it belongs to this draft.'))+esc(skipped),
+      why==='few'?t('그래도 불러오기','Import anyway'):t('이 원고의 기록, 불러오기','Yes, import'),t('불러오지 않기','Do not import'),done,drop,drop);
   }
   function draftHeader(d){
     const isMine=d.kind==='mine';
@@ -540,10 +590,13 @@ window.createStudio = function({t, ui, $, $$, icon, esc, toast, openDialog, copy
       ?t('검출 규칙이 달라졌습니다. 현재 표시를 다시 판단해 주세요.','The rules changed. Review the current flag again.')
       :x.why==='ambiguous'
       ?t('같은 구절이 있어 원래 위치를 확인할 수 없습니다.','Repeated text makes the original location unclear.')
+      :x.why==='differs'
+      ?t('지금 원고에 같은 판단이 있지만 메모나 적용 범위, 이유가 다릅니다. 지금 것은 그대로 두었습니다.','The draft has the same decision with a different note, scope or reason. The current one was kept.')
       :t('지금 원고에 적용하지 않은 기록입니다.','This entry was not applied to the current draft.');
     const label=x.dec?actionName(x.dec.action):x.note?t('메모','Note'):t('선택 취소','Cleared');
+    const extra=x.why==='differs'&&x.dec?[scopeName(x.dec.scope),x.dec.tag&&tagName(x.dec.tag)].filter(Boolean).join(' · '):'';
     return '<div class="log-entry" data-unplaced="'+esc(x.why)+'"><span class="entry-top"><span>'+esc(ruleNames()[x.type]||'')+'</span><b>'+esc(label)+'</b></span>'+
-      '<span>'+esc(x.text.slice(0,90))+'</span><span class="log-note">'+esc(reason)+'</span>'+
+      '<span>'+esc(x.text.slice(0,90))+'</span><span class="log-note">'+esc(reason)+'</span>'+(extra?'<span class="log-note">'+esc(extra)+'</span>':'')+
       (x.note?'<span class="log-note">'+icon('pencil')+esc(x.note)+'</span>':'')+act('check',t('목록에서 빼기','Remove from list'))+'</div>';
   }
   function showLog(d){

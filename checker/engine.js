@@ -1,6 +1,6 @@
 (function(root){
 'use strict';
-var VERSION='0.1.3';
+var VERSION='0.1.4';
 var TERM='.!?。…！？';
 var CLOSE='"\'”’」』)]›»';
 var ABBR=new Set(['mr','mrs','ms','dr','prof','sr','jr','st','mt','vs','etc','e.g','i.e','u.s','u.k','no','fig','inc','ltd','co','capt','gen','lt','col','sgt','rev','approx','dept','est','ave','p.m','a.m']);
