@@ -59,8 +59,17 @@
   document.addEventListener('click',e=>{
     const btn=e.target.closest('[data-dialog]');if(btn&&btn.dataset.dialog==='rules')rules()
   });
-  $('#lang').onclick=()=>{
+  function syncLanguageURL(){
+    if(!/^https?:$/.test(location.protocol))return;
+    try{
+      const url=new URL(location.href);
+      url.searchParams.set('lang',language);
+      history.replaceState(history.state,'',url);
+    }catch{}
+  }
+  $('#lang').onclick=event=>{
     language=t('en','ko');document.documentElement.lang=language;
+    if(event.isTrusted)syncLanguageURL();
     document.title=t('SlopKO 로컬 검사기 v0.1.4','SlopKO local checker v0.1.4');
     translations.forEach(([node,ko,en])=>node.textContent=t(ko,en));
     labels.forEach(([node,ko,en])=>node.setAttribute('aria-label',t(ko,en)));
