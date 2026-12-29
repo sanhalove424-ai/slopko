@@ -1,6 +1,8 @@
 # SlopKO v0.1.4 — 로컬 문체 검사기
 
-저장소: https://github.com/sanhalove424-ai/slopko
+[천라랩스 작업실](https://cheonralabs.kr/) · [SlopKO 예시로 체험하기](https://cheonralabs.kr/slopko/?lang=ko) · [내 원고 검사하기](https://cheonralabs.kr/slopko/?mode=mine&lang=ko)
+
+**English** · [Try a sample](https://cheonralabs.kr/slopko/?lang=en) or [check your own writing](https://cheonralabs.kr/slopko/?mode=mine&lang=en). SlopKO flags patterns in Korean and English fiction. Select an underline, hide the sentence, and decide whether to keep it. The checker runs locally and does not upload your draft.
 
 소설 원고에서 반복, 상투 표현, 틀에 박힌 대조와 덧붙인 해설 같은 **문체 표면의 패턴**을 정규식 규칙으로 찾아 원문 위에 표시합니다. 표시한 문장을 잠시 가려 읽고, 유지·다듬기·덜어내기·보류 중 무엇을 할지는 작가가 정합니다.
 

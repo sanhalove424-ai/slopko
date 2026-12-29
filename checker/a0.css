@@ -1,0 +1,36 @@
+/* Local edition. Keep the two reading surfaces neutral and reserve color for decisions. */
+:root{
+ --ink:#080b09;--ink-deep:#080b09;--panel:#101412;--sheet:#0c100e;
+ --text:#f1f5f2;--dim:#b6c0b9;--low:#a2aea6;--teal:#6ef9ab;--teal-light:#afface;
+ --teal-dark:#143021;--amber:#f5cf94;--line:#28312b;--line2:#38443d;--radius:14px
+}
+.local-top{display:flex;align-items:center;justify-content:space-between;min-height:74px;border-bottom:1px solid var(--line)}
+.local-top #lang{min-height:44px;color:var(--dim)}
+.a0-lockup{display:flex;align-items:center;gap:12px}
+.a0-lockup .brand-wordmark{width:clamp(126px,14vw,171px)}
+.section.studio{padding:clamp(24px,5vh,56px) 0 38px}
+#demoTitle{font:650 clamp(25px,3.1vw,38px)/1.3 var(--font);letter-spacing:-.045em}
+.eyebrow{font-size:.72rem;letter-spacing:.12em;color:var(--low)}
+.how{font-size:.98rem;line-height:1.65;color:var(--dim);margin:9px 0 0}
+body:has(.input-mode) .how{display:none}
+.desk,.review{background:var(--panel);box-shadow:none}
+.desk-head,.desk-bottom{background:#141a16}
+.desk-head select,select,textarea,input,dialog,.switch{background-color:var(--sheet)}
+.section-head .switch button{min-height:41px}
+.switch button[aria-pressed=true],.mask-link,.choice[aria-pressed=true],.mask-link:hover,.mask-link[aria-pressed=true]{
+ background:#153424;border-color:#326d4e;color:var(--teal)
+}
+.choice,.choice:first-child,.review-header button{background:#1a211d;border-color:var(--line2);min-height:44px}
+.choice:hover,.choice:first-child:hover{background:#233129;border-color:#77b691}
+#manuscript,#manuscript:lang(en){line-height:1.97;letter-spacing:-.012em}
+#manuscript .aqua{color:#93eabe;border-color:#73cb9e}
+#manuscript .is-current .aqua{color:#b8ffcf;background:#163728}
+#manuscript .is-current .amber{background:#392d1c}
+#manuscript .frag:focus-visible{outline-offset:2px}
+.under-studio{line-height:1.65;color:var(--low)}
+@media(max-width:700px){
+ .local-top{min-height:59px}.a0-lockup{gap:8px}.a0-lockup>svg:first-child{width:22px}
+ .section.studio{padding:21px 0 25px}.section-head .switch button{min-height:42px}
+ .how{font-size:.88rem;margin-top:6px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
